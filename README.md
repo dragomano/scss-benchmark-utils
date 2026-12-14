@@ -120,6 +120,21 @@ ReportGenerator::updateMarkdownFile('benchmark.md', $results);
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
 Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
 
+#### Choosing a benchmark mode
+
+- **Warm** is the default. `setMode(BenchmarkMode::Warm)` creates one compiler per
+  series and warms it up before timing. Each sample measures one compilation.
+- **Cold** uses `setMode(BenchmarkMode::Cold)` to create a fresh compiler per
+  operation. Each sample includes creation, compilation and release. Any warmup
+  operations use separate instances outside the timer. The factory must return
+  a fresh instance on each call in this mode.
+
+Import `Bugo\BenchmarkUtils\BenchmarkMode` to select a mode. Adapters that manage
+resources can implement `CloseableCompilerAdapterInterface` to have the runner
+call `close()` on release, including after a failed warmup or compilation.
+These modes control compiler instance reuse. Configure any cache of compiled CSS
+separately when comparing compilation speed.
+
 #### Benchmarking with source maps
 
 By default, `BenchmarkRunner` requests compilation with source maps disabled. Use

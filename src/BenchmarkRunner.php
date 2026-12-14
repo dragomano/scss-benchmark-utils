@@ -17,6 +17,8 @@ class BenchmarkRunner
 
     private int $trimCount = 2;
 
+    private BenchmarkMode $mode = BenchmarkMode::Warm;
+
     private bool $sourceMaps = false;
 
     private ?string $outputDir = null;
@@ -49,6 +51,13 @@ class BenchmarkRunner
     public function setTrimCount(int $trimCount): self
     {
         $this->trimCount = $trimCount;
+
+        return $this;
+    }
+
+    public function setMode(BenchmarkMode $mode): self
+    {
+        $this->mode = $mode;
 
         return $this;
     }
@@ -106,33 +115,8 @@ class BenchmarkRunner
 
     private function benchmarkCompiler(string $name, callable $factory, bool $writesSourceMap): array
     {
-        $times        = [];
-        $css          = '';
-        $sourceMap    = null;
-        $returnedMaps = true;
-
         try {
-            $compiler = $this->resolveCompilerAdapter($name, $factory());
-
-            gc_collect_cycles();
-            memory_reset_peak_usage();
-            $memBaseline = memory_get_usage();
-
-            $this->warmup($compiler);
-
-            for ($i = 0; $i < $this->runs; $i++) {
-                $start   = hrtime(true);
-                $result  = $compiler->compile($this->code, $this->sourceFile, $this->sourceMaps);
-                $times[] = (hrtime(true) - $start) / 1e9;
-
-                $css          = $result->css;
-                $sourceMap    = $result->sourceMap;
-                $returnedMaps = $returnedMaps && $sourceMap !== null && $sourceMap !== '';
-
-                unset($result);
-            }
-
-            $memDelta = (memory_get_peak_usage() - $memBaseline) / 1024 / 1024;
+            [$times, $css, $sourceMap, $returnedMaps, $memDelta] = $this->measureCompiler($name, $factory);
 
             $this->saveResults($name, $css, $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null);
 
@@ -172,10 +156,81 @@ class BenchmarkRunner
         }
     }
 
-    private function warmup(CompilerAdapterInterface $compiler): void
+    /**
+     * @return array{list<float>, string, ?string, bool, float}
+     */
+    private function measureCompiler(string $name, callable $factory): array
+    {
+        $times        = [];
+        $css          = '';
+        $sourceMap    = null;
+        $returnedMaps = true;
+        $compiler     = $this->mode === BenchmarkMode::Warm
+            ? $this->resolveCompilerAdapter($name, $factory())
+            : null;
+
+        try {
+            gc_collect_cycles();
+            memory_reset_peak_usage();
+
+            $memBaseline = memory_get_usage();
+
+            $this->warmup($name, $factory, $compiler);
+
+            for ($i = 0; $i < $this->runs; $i++) {
+                $start  = hrtime(true);
+                $result = $compiler?->compile($this->code, $this->sourceFile, $this->sourceMaps)
+                    ?? $this->compileCold($name, $factory);
+
+                $times[] = (hrtime(true) - $start) / 1e9;
+
+                $css          = $result->css;
+                $sourceMap    = $result->sourceMap;
+                $returnedMaps = $returnedMaps && $sourceMap !== null && $sourceMap !== '';
+
+                unset($result);
+            }
+
+            $memDelta = (memory_get_peak_usage() - $memBaseline) / 1024 / 1024;
+
+            return [$times, $css, $sourceMap, $returnedMaps, $memDelta];
+        } finally {
+            $this->closeCompiler($compiler);
+        }
+    }
+
+    private function warmup(string $name, callable $factory, ?CompilerAdapterInterface $compiler): void
     {
         for ($i = 0; $i < $this->warmupRuns; $i++) {
-            $compiler->warmup($this->code, $this->sourceFile);
+            $current = $compiler ?? $this->resolveCompilerAdapter($name, $factory());
+
+            try {
+                $current->warmup($this->code, $this->sourceFile);
+            } finally {
+                if ($compiler === null) {
+                    $this->closeCompiler($current);
+
+                    unset($current);
+                }
+            }
+        }
+    }
+
+    private function compileCold(string $name, callable $factory): CompilationResult
+    {
+        $compiler = $this->resolveCompilerAdapter($name, $factory());
+
+        try {
+            return $compiler->compile($this->code, $this->sourceFile, $this->sourceMaps);
+        } finally {
+            $this->closeCompiler($compiler);
+        }
+    }
+
+    private function closeCompiler(?CompilerAdapterInterface $compiler): void
+    {
+        if ($compiler instanceof CloseableCompilerAdapterInterface) {
+            $compiler->close();
         }
     }
 

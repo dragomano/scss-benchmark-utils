@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\BenchmarkRunner;
+use Bugo\BenchmarkUtils\BenchmarkMode;
+use Bugo\BenchmarkUtils\CloseableCompilerAdapterInterface;
 use Bugo\BenchmarkUtils\CompilationResult;
 use Bugo\BenchmarkUtils\CompilerAdapterInterface;
 use Bugo\BenchmarkUtils\ReportGenerator;
@@ -297,6 +299,78 @@ describe('run()', function () {
         expect($mockAdapter->warmupCount)->toBe(2);
     });
 
+    test('runs the compiler lifecycle for each benchmark mode', function (?BenchmarkMode $mode, int $warmups, array $expected) {
+        $events = new ArrayObject();
+        $runner = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(2)
+            ->setWarmupRuns($warmups)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('lifecycle', recordingCompilerFactory($events));
+
+        if ($mode !== null) {
+            $runner->setMode($mode);
+        }
+
+        expect($runner->run()['lifecycle']['time'])->toBeFloat()
+            ->and($events->getArrayCopy())->toBe($expected);
+    })->with([
+        'default warm'        => [null, 1, ['create', 'warmup', 'compile', 'compile', 'close']],
+        'warm'                => [BenchmarkMode::Warm, 1, ['create', 'warmup', 'compile', 'compile', 'close']],
+        'warm without warmup' => [BenchmarkMode::Warm, 0, ['create', 'compile', 'compile', 'close']],
+        'cold'                => [BenchmarkMode::Cold, 1, ['create', 'warmup', 'close', 'create', 'compile', 'close', 'create', 'compile', 'close']],
+        'cold without warmup' => [BenchmarkMode::Cold, 0, ['create', 'compile', 'close', 'create', 'compile', 'close']],
+    ]);
+
+    test('closes the instance after a failure and continues with the next compiler', function (BenchmarkMode $mode, string $failure) {
+        $events  = new ArrayObject();
+        $results = (new BenchmarkRunner())
+            ->setMode($mode)
+            ->setCode('.test { color: red; }')
+            ->setRuns(2)
+            ->setWarmupRuns($failure === 'warmup' ? 1 : 0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('failing', recordingCompilerFactory($events, $failure))
+            ->addCompiler('next', fn() => $this->mockAdapter)
+            ->run();
+
+        expect($results['failing']['time'])->toBe("Error: $failure failed")
+            ->and($results['next']['time'])->toBeFloat()
+            ->and($events->getArrayCopy())->toBe(['create', $failure, 'close']);
+    })->with([BenchmarkMode::Cold, BenchmarkMode::Warm])->with(['warmup', 'compile']);
+
+    test('releases a legacy compiler after each cold call', function () {
+        $events = new ArrayObject();
+        $result = (new BenchmarkRunner())
+            ->setMode(BenchmarkMode::Cold)
+            ->setCode('.test { color: red; }')
+            ->setRuns(2)
+            ->setWarmupRuns(1)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('legacy', fn() => new class ($events) {
+                public function __construct(private readonly ArrayObject $events)
+                {
+                    $this->events[] = 'create';
+                }
+
+                public function compileString(string $code): string
+                {
+                    $this->events[] = 'compile';
+
+                    return $code;
+                }
+
+                public function __destruct()
+                {
+                    $this->events[] = 'destroy';
+                }
+            })
+            ->run()['legacy'];
+
+        expect($result['time'])->toBeFloat()
+            ->and($events->getArrayCopy())->toBe(array_merge(...array_fill(0, 3, ['create', 'compile', 'destroy'])));
+    });
+
     test('adapter can compile source file and save sourcemap', function () {
         $runner     = new BenchmarkRunner();
         $sourceFile = $this->tempDir . '/input.scss';
@@ -554,3 +628,38 @@ describe('run()', function () {
         expect($result)->toBeInstanceOf(BenchmarkRunner::class);
     });
 });
+
+function recordingCompilerFactory(ArrayObject $events, ?string $failure = null): Closure
+{
+    return static fn() => new class ($events, $failure) implements CloseableCompilerAdapterInterface {
+        public function __construct(private readonly ArrayObject $events, private readonly ?string $failure)
+        {
+            $this->events[] = 'create';
+        }
+
+        public function warmup(?string $code, ?string $sourceFile): void
+        {
+            $this->events[] = 'warmup';
+
+            if ($this->failure === 'warmup') {
+                throw new RuntimeException('warmup failed');
+            }
+        }
+
+        public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
+        {
+            $this->events[] = 'compile';
+
+            if ($this->failure === 'compile') {
+                throw new RuntimeException('compile failed');
+            }
+
+            return new CompilationResult($code ?? '');
+        }
+
+        public function close(): void
+        {
+            $this->events[] = 'close';
+        }
+    };
+}
