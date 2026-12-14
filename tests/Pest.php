@@ -2,8 +2,6 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/FileMtimeShim.php';
-
 function recursiveDelete(string $dir): void
 {
     if (! is_dir($dir)) {

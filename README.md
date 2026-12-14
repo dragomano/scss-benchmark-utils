@@ -120,6 +120,21 @@ ReportGenerator::updateMarkdownFile('benchmark.md', $results);
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
 Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
 
+#### Benchmarking with source maps
+
+By default, `BenchmarkRunner` requests compilation with source maps disabled. Use
+`setSourceMaps(true)` for a separate series with maps enabled. Configure each compiler
+in its factory for the same mode, including warmup. For legacy compilers, the factory
+controls generation and the runner's flag controls extraction from the result.
+
+In map mode, the report includes a **Source map** column. When a compiler returns
+maps, the runner saves the last CSS and its map after timing. For a compiler
+configured to write its own map during the call, register it with
+`addCompiler($name, $factory, writesSourceMap: true)`. That write is part of the
+measured time, and the compiler is responsible for the map file. When a compiler
+does not produce a map for every timed call, its time is reported as `N/A` in the
+map series. Use separate output directories to keep the artifacts from both series.
+
 The generated SCSS includes:
 
 - Single-line comments (`//`) and multi-line comments (`/* */`)

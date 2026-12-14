@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Bugo\BenchmarkUtils\BenchmarkRunner;
 use Bugo\BenchmarkUtils\CompilationResult;
 use Bugo\BenchmarkUtils\CompilerAdapterInterface;
-use Bugo\BenchmarkUtils\FileMtimeShim;
 use Bugo\BenchmarkUtils\ReportGenerator;
 
 beforeEach(function () {
@@ -32,6 +31,8 @@ beforeEach(function () {
     $this->mockAdapterWithSourceMap = new class ('.test { color: orange; }', '{"sources": ["test.scss"]}') implements CompilerAdapterInterface {
         public int $warmupCount = 0;
 
+        public array $sourceMapRequests = [];
+
         public function __construct(private readonly string $css, private readonly string $sourceMap) {}
 
         public function warmup(?string $code, ?string $sourceFile): void
@@ -41,6 +42,8 @@ beforeEach(function () {
 
         public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
         {
+            $this->sourceMapRequests[] = $includeSourceMap;
+
             return new CompilationResult($this->css, $includeSourceMap ? $this->sourceMap : null);
         }
     };
@@ -77,7 +80,6 @@ beforeEach(function () {
 });
 
 afterEach(function () {
-    FileMtimeShim::reset();
     recursiveDelete($this->tempDir);
 });
 
@@ -302,7 +304,8 @@ describe('run()', function () {
         file_put_contents($sourceFile, '.test { color: red; }');
 
         $runner->setSourceFile($sourceFile);
-        $runner->setRuns(1);
+        $runner->setSourceMaps(true);
+        $runner->setRuns(2);
         $runner->setWarmupRuns(2);
         $runner->setOutputDir($this->tempDir);
 
@@ -320,9 +323,11 @@ describe('run()', function () {
             {
                 $this->compileInputs[] = [$code, $sourceFile, $includeSourceMap];
 
+                $call = count($this->compileInputs);
+
                 return new CompilationResult(
-                    '.test { color: green; }',
-                    $includeSourceMap ? '{"sources": ["input.scss"]}' : null,
+                    ".test-$call { color: green; }",
+                    $includeSourceMap ? '{"sources": ["input.scss"], "call": ' . $call . '}' : null,
                 );
             }
         };
@@ -332,12 +337,13 @@ describe('run()', function () {
         $results = $runner->run();
 
         expect($mockCompiler->warmupCount)->toBe(2)
-            ->and($mockCompiler->compileInputs)->toHaveCount(1)
-            ->and($results)->toHaveKey('file-object-compiler')
-            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-file-object-compiler.css')->toBeFile()
-            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-file-object-compiler.css.map')->toBeFile()
+            ->and($mockCompiler->compileInputs)->toBe([[null, $sourceFile, true], [null, $sourceFile, true]])
+            ->and($results['file-object-compiler']['time'])->toBeFloat()
+            ->and($results['file-object-compiler']['sourceMap'])->toBe('Saved after timing')
+            ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-file-object-compiler.css'))
+            ->toBe('.test-2 { color: green; }')
             ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-file-object-compiler.css.map'))
-            ->toBe('{"sources": ["input.scss"]}');
+            ->toBe('{"sources": ["input.scss"], "call": 2}');
     });
 
     test('adapter supports plain css results without sourcemap', function () {
@@ -406,102 +412,132 @@ describe('run()', function () {
         $runner->setCode('.test { color: red; }');
         $runner->setRuns(1);
         $runner->setWarmupRuns(0);
+        $runner->setSourceMaps(true);
         $runner->setOutputDir($this->tempDir);
         $runner->addCompiler('object-compiler', fn() => $this->mockLegacyCompilerWithResultObject);
 
         $results = $runner->run();
 
-        expect($results)->toHaveKey('object-compiler')
-            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css')->toBeFile();
+        expect($results['object-compiler']['sourceMap'])->toBe('Saved after timing')
+            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css')->toBeFile()
+            ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map'))
+            ->toBe('{"sources": ["test.scss"]}');
     });
 
-    test('reuses existing sourcemap when it is newer than source scss', function () {
-        $runner    = new BenchmarkRunner();
-        $sourceFile = $this->tempDir . '/input.scss';
-        $mapFile    = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
-
-        file_put_contents($sourceFile, '.test { color: red; }');
-        file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
-
-        touch($sourceFile, time() - 10);
-        touch($mapFile, time());
-
-        $runner
+    test('uses the requested sourcemap mode for every timed call regardless of existing files', function (bool $enabled) {
+        $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
+        $runner  = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
-            ->setSourceFile($sourceFile)
+            ->setSourceMaps($enabled)
             ->setRuns(3)
-            ->setWarmupRuns(2)
+            ->setWarmupRuns(0)
             ->setOutputDir($this->tempDir)
             ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
 
         $runner->run();
+        expect(is_file($mapFile))->toBe($enabled);
 
-        expect(file_get_contents($mapFile))->toBe('{"sources": ["cached.scss"]}');
-    });
-
-    test('regenerates sourcemap when source scss is newer than map', function () {
-        $runner     = new BenchmarkRunner();
-        $sourceFile = $this->tempDir . '/input.scss';
-        $mapFile    = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
-
-        file_put_contents($sourceFile, '.test { color: red; }');
         file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
+        $runner->run();
 
-        touch($mapFile, time() - 10);
-        touch($sourceFile, time());
+        expect($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe(array_fill(0, 6, $enabled))
+            ->and(file_get_contents($mapFile))
+            ->toBe($enabled ? '{"sources": ["test.scss"]}' : '{"sources": ["cached.scss"]}');
+    })->with([false, true]);
 
-        $runner
+    test('keeps the default series free of maps', function () {
+        $runner = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
-            ->setSourceFile($sourceFile)
-            ->setRuns(3)
-            ->setWarmupRuns(2)
+            ->setRuns(2)
+            ->setWarmupRuns(0)
             ->setOutputDir($this->tempDir)
             ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
 
-        $runner->run();
+        $result = $runner->run()['object-compiler'];
 
-        expect(file_get_contents($mapFile))->toBe('{"sources": ["test.scss"]}');
+        expect($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe([false, false])
+            ->and(array_keys($result))->toBe(['time', 'size', 'memory'])
+            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map')->not->toBeFile();
     });
 
-    test('reuses existing sourcemap when source file is not provided', function () {
-        $runner  = new BenchmarkRunner();
+    test('reports unavailable maps and compiler-managed map writes', function () {
+        $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'compiler.css.map';
+        $results = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setSourceMaps(true)
+            ->setRuns(2)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('no-map', fn() => $this->mockAdapter)
+            ->addCompiler('failing', fn() => $this->mockFailingAdapter)
+            ->addCompiler('writes-map', fn() => new class ($mapFile) {
+                public function __construct(private readonly string $mapFile) {}
+
+                public function compileString(string $code): string
+                {
+                    file_put_contents($this->mapFile, '{"sources": ["test.scss"]}');
+
+                    return $code;
+                }
+            }, writesSourceMap: true)
+            ->run();
+
+        expect($results['no-map']['time'])->toBe('N/A')
+            ->and($results['no-map']['sourceMap'])->toBe('Unavailable')
+            ->and($results['failing']['sourceMap'])->toBe('N/A')
+            ->and($results['writes-map']['time'])->toBeFloat()
+            ->and($results['writes-map']['sourceMap'])->toBe('Written during compilation')
+            ->and($mapFile)->toBeFile()
+            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css.map')->not->toBeFile()
+            ->and(ReportGenerator::formatTable($results))->toContain('| Source map |', '| Unavailable |', '| Written during compilation |');
+    });
+
+    test('excludes time if any measured call fails to return a requested map', function () {
+        $result = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setSourceMaps(true)
+            ->setRuns(2)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('partial-map', fn() => new class implements CompilerAdapterInterface {
+                private int $calls = 0;
+
+                public function warmup(?string $code, ?string $sourceFile): void {}
+
+                public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
+                {
+                    return new CompilationResult($code ?? '', ++$this->calls === 1 ? null : '{"sources": ["test.scss"]}');
+                }
+            })
+            ->run()['partial-map'];
+
+        expect($result['time'])->toBe('N/A')
+            ->and($result['sourceMap'])->toBe('Unavailable')
+            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-partial-map.css.map')->not->toBeFile();
+    });
+
+    test('reports a failed sourcemap write in map mode', function () {
         $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
 
-        file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
+        mkdir($mapFile);
 
-        $runner
+        $runner = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
+            ->setSourceMaps(true)
             ->setRuns(1)
             ->setWarmupRuns(0)
             ->setOutputDir($this->tempDir)
             ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
 
-        $runner->run();
+        set_error_handler(static fn(): bool => true, E_WARNING);
+        try {
+            $result = $runner->run()['object-compiler'];
+        } finally {
+            restore_error_handler();
+        }
 
-        expect(file_get_contents($mapFile))->toBe('{"sources": ["cached.scss"]}');
-    });
-
-    test('regenerates sourcemap when filemtime cannot be determined', function () {
-        $runner     = new BenchmarkRunner();
-        $sourceFile = $this->tempDir . '/input.scss';
-        $mapFile    = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
-
-        file_put_contents($sourceFile, '.test { color: red; }');
-        file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
-
-        FileMtimeShim::set($mapFile, false);
-
-        $runner
-            ->setCode('.test { color: red; }')
-            ->setSourceFile($sourceFile)
-            ->setRuns(1)
-            ->setWarmupRuns(0)
-            ->setOutputDir($this->tempDir)
-            ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
-
-        $runner->run();
-
-        expect(file_get_contents($mapFile))->toBe('{"sources": ["test.scss"]}');
+        expect($result['time'])->toContain('Unable to write source map')
+            ->and($result['sourceMap'])->toBe('N/A');
     });
 
     test('fluent interface works correctly', function () {

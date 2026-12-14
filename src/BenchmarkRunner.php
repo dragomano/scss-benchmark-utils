@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Bugo\BenchmarkUtils;
 
+use RuntimeException;
 use Throwable;
 
 class BenchmarkRunner
@@ -16,15 +17,17 @@ class BenchmarkRunner
 
     private int $trimCount = 2;
 
+    private bool $sourceMaps = false;
+
     private ?string $outputDir = null;
 
     private ?string $code = null;
 
     private ?string $sourceFile = null;
 
-    public function addCompiler(string $name, callable $factory): self
+    public function addCompiler(string $name, callable $factory, bool $writesSourceMap = false): self
     {
-        $this->compilers[$name] = $factory;
+        $this->compilers[$name] = ['factory' => $factory, 'writesSourceMap' => $writesSourceMap];
 
         return $this;
     }
@@ -46,6 +49,13 @@ class BenchmarkRunner
     public function setTrimCount(int $trimCount): self
     {
         $this->trimCount = $trimCount;
+
+        return $this;
+    }
+
+    public function setSourceMaps(bool $enabled): self
+    {
+        $this->sourceMaps = $enabled;
 
         return $this;
     }
@@ -75,8 +85,8 @@ class BenchmarkRunner
     {
         $results = [];
 
-        foreach ($this->compilers as $name => $factory) {
-            $results[$name] = $this->benchmarkCompiler($name, $factory);
+        foreach ($this->compilers as $name => $entry) {
+            $results[$name] = $this->benchmarkCompiler($name, $entry['factory'], $entry['writesSourceMap']);
         }
 
         return $results;
@@ -94,12 +104,12 @@ class BenchmarkRunner
         ReportGenerator::updateMarkdownFile($filePath, $results);
     }
 
-    private function benchmarkCompiler(string $name, callable $factory): array
+    private function benchmarkCompiler(string $name, callable $factory, bool $writesSourceMap): array
     {
-        $times               = [];
-        $css                 = '';
-        $sourceMap           = null;
-        $shouldSaveSourceMap = $this->shouldSaveSourceMap($name);
+        $times        = [];
+        $css          = '';
+        $sourceMap    = null;
+        $returnedMaps = true;
 
         try {
             $compiler = $this->resolveCompilerAdapter($name, $factory());
@@ -111,34 +121,54 @@ class BenchmarkRunner
             $this->warmup($compiler);
 
             for ($i = 0; $i < $this->runs; $i++) {
-                $start = hrtime(true);
-
-                $result = $this->compile($compiler, $shouldSaveSourceMap && $i === 0);
-                $css    = $result->css;
-
-                $sourceMap ??= $result->sourceMap;
-
+                $start   = hrtime(true);
+                $result  = $compiler->compile($this->code, $this->sourceFile, $this->sourceMaps);
                 $times[] = (hrtime(true) - $start) / 1e9;
+
+                $css          = $result->css;
+                $sourceMap    = $result->sourceMap;
+                $returnedMaps = $returnedMaps && $sourceMap !== null && $sourceMap !== '';
+
+                unset($result);
             }
 
             $memDelta = (memory_get_peak_usage() - $memBaseline) / 1024 / 1024;
 
-            $this->saveResults($name, $css, $sourceMap);
+            $this->saveResults($name, $css, $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null);
 
             $times   = $this->processTimes($times);
             $cssSize = $this->getCssSize($name);
 
-            return [
+            $data = [
                 'time'   => $cssSize !== null ? array_sum($times) / count($times) : 'Error',
                 'size'   => $cssSize,
                 'memory' => $memDelta,
             ];
+
+            if ($this->sourceMaps) {
+                if ($writesSourceMap) {
+                    $data['sourceMap'] = 'Written during compilation';
+                } elseif ($returnedMaps) {
+                    $data['sourceMap'] = 'Saved after timing';
+                } else {
+                    $data['sourceMap'] = 'Unavailable';
+                    $data['time']      = 'N/A';
+                }
+            }
+
+            return $data;
         } catch (Throwable $e) {
-            return [
+            $data = [
                 'time'   => 'Error: ' . $e->getMessage(),
                 'size'   => 'N/A',
                 'memory' => 'N/A',
             ];
+
+            if ($this->sourceMaps) {
+                $data['sourceMap'] = 'N/A';
+            }
+
+            return $data;
         }
     }
 
@@ -147,11 +177,6 @@ class BenchmarkRunner
         for ($i = 0; $i < $this->warmupRuns; $i++) {
             $compiler->warmup($this->code, $this->sourceFile);
         }
-    }
-
-    private function compile(CompilerAdapterInterface $compiler, bool $includeSourceMap = true): CompilationResult
-    {
-        return $compiler->compile($this->code, $this->sourceFile, $includeSourceMap);
     }
 
     private function resolveCompilerAdapter(string $name, mixed $compiler): CompilerAdapterInterface
@@ -165,30 +190,6 @@ class BenchmarkRunner
         }
 
         throw new UnsupportedCompilerException($name);
-    }
-
-    private function shouldSaveSourceMap(string $name): bool
-    {
-        $mapFile = $this->getMapFile($name);
-
-        if (! file_exists($mapFile)) {
-            return true;
-        }
-
-        $sourceFile = $this->sourceFile;
-
-        if ($sourceFile === null || ! file_exists($sourceFile)) {
-            return false;
-        }
-
-        $mapModifiedAt    = filemtime($mapFile);
-        $sourceModifiedAt = filemtime($sourceFile);
-
-        if ($mapModifiedAt === false || $sourceModifiedAt === false) {
-            return true;
-        }
-
-        return $mapModifiedAt < $sourceModifiedAt;
     }
 
     private function processTimes(array $times): array
@@ -219,7 +220,9 @@ class BenchmarkRunner
         if ($sourceMap !== null) {
             $mapFile = $this->getMapFile($name);
 
-            file_put_contents($mapFile, $sourceMap, LOCK_EX);
+            if (file_put_contents($mapFile, $sourceMap, LOCK_EX) !== strlen($sourceMap)) {
+                throw new RuntimeException("Unable to write source map: $mapFile");
+            }
         }
     }
 
