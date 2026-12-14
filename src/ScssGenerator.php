@@ -8,7 +8,7 @@ use Random\RandomException;
 
 class ScssGenerator
 {
-    private const MODERN_COLOR_SPACES = [
+    private const array MODERN_COLOR_SPACES = [
         'rgb',
         'hwb',
         'hsl',

@@ -1,11 +1,13 @@
 # Benchmark suite for SCSS/Sass compilers
 
-![PHP](https://img.shields.io/badge/PHP-^8.2-blue.svg?style=flat)
+![PHP](https://img.shields.io/badge/PHP-^8.3-blue.svg?style=flat)
 [![Coverage Status](https://coveralls.io/repos/github/dragomano/scss-benchmark-utils/badge.svg?branch=main)](https://coveralls.io/github/dragomano/scss-benchmark-utils?branch=main)
 
 ---
 
 ## Installation
+
+Requires PHP 8.3 or later within the PHP 8.x series.
 
 ```bash
 composer require bugo/scss-benchmark-utils

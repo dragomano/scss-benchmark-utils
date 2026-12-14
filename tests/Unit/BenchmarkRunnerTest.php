@@ -50,13 +50,13 @@ beforeEach(function () {
         }
     };
 
-    $this->mockLegacyCompilerWithResultObject = new class ('.test { color: orange; }') {
-        public function __construct(private readonly string $css) {}
+    $this->mockLegacyCompilerWithResultObject = new readonly class ('.test { color: orange; }') {
+        public function __construct(private string $css) {}
 
         public function compileString(string $scss): object
         {
-            return new class ($this->css) {
-                public function __construct(private readonly string $css) {}
+            return new readonly class ($this->css) {
+                public function __construct(private string $css) {}
 
                 public function getCss(): string
                 {
@@ -347,8 +347,8 @@ describe('run()', function () {
             ->setRuns(2)
             ->setWarmupRuns(1)
             ->setOutputDir($this->tempDir)
-            ->addCompiler('legacy', fn() => new class ($events) {
-                public function __construct(private readonly ArrayObject $events)
+            ->addCompiler('legacy', fn() => new readonly class ($events) {
+                public function __construct(private ArrayObject $events)
                 {
                     $this->events[] = 'create';
                 }
@@ -544,8 +544,8 @@ describe('run()', function () {
             ->setOutputDir($this->tempDir)
             ->addCompiler('no-map', fn() => $this->mockAdapter)
             ->addCompiler('failing', fn() => $this->mockFailingAdapter)
-            ->addCompiler('writes-map', fn() => new class ($mapFile) {
-                public function __construct(private readonly string $mapFile) {}
+            ->addCompiler('writes-map', fn() => new readonly class ($mapFile) {
+                public function __construct(private string $mapFile) {}
 
                 public function compileString(string $code): string
                 {
@@ -631,8 +631,8 @@ describe('run()', function () {
 
 function recordingCompilerFactory(ArrayObject $events, ?string $failure = null): Closure
 {
-    return static fn() => new class ($events, $failure) implements CloseableCompilerAdapterInterface {
-        public function __construct(private readonly ArrayObject $events, private readonly ?string $failure)
+    return static fn() => new readonly class ($events, $failure) implements CloseableCompilerAdapterInterface {
+        public function __construct(private ArrayObject $events, private ?string $failure)
         {
             $this->events[] = 'create';
         }
