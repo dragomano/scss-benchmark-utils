@@ -52,6 +52,44 @@ describe('ReportGenerator', function () {
                 ->toContain('Error: compilation failed')
                 ->toContain('N/A');
         });
+
+        test('formats detailed statistics in milliseconds alongside source map status', function () {
+            $table = ReportGenerator::formatTable([
+                'fast' => [
+                    'time'           => 0.000004,
+                    'size'           => 0.25,
+                    'memory'         => 1.0,
+                    'sourceMap'      => 'Saved after timing',
+                    'samplesSeconds' => [0.000003, 0.000005],
+                    'statistics'     => [
+                        'count'                 => 2,
+                        'meanMs'                => 0.004,
+                        'medianMs'              => 0.004,
+                        'p95Ms'                 => 0.005,
+                        'compilationsPerSecond' => 250000.0,
+                    ],
+                ],
+            ]);
+
+            expect($table)
+                ->toContain('| Trimmed mean (ms) | Samples | Mean (ms) | Median (ms) | p95 (ms) | Compilations/s |')
+                ->toContain('| fast | 0.004 | 2 | 0.004 | 0.004 | 0.005 | 250000.000 | 0.25 | 1.00 | Saved after timing |');
+        });
+
+        test('shows the sample count and unavailable statistics for a failed series', function () {
+            $table = ReportGenerator::formatTable([
+                'failing' => [
+                    'time'           => 'Error: compilation failed',
+                    'size'           => 'N/A',
+                    'memory'         => 'N/A',
+                    'samplesSeconds' => [0.003],
+                    'statistics'     => null,
+                ],
+            ]);
+
+            expect($table)->toContain('| Trimmed mean (ms) | Samples |')
+                ->toContain('| failing | Error: compilation failed | 1 | N/A | N/A | N/A | N/A | N/A | N/A |');
+        });
     });
 
     describe('updateMarkdownFile()', function () {

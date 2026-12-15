@@ -92,13 +92,15 @@ class BenchmarkRunner
 
     public function run(): array
     {
-        $results = [];
+        return $this->runBenchmarks(false);
+    }
 
-        foreach ($this->compilers as $name => $entry) {
-            $results[$name] = $this->benchmarkCompiler($name, $entry['factory'], $entry['writesSourceMap']);
-        }
-
-        return $results;
+    /**
+     * Include raw samples in seconds and statistics for each successful series.
+     */
+    public function runDetailed(): array
+    {
+        return $this->runBenchmarks(true);
     }
 
     /** @deprecated Use ReportGenerator::formatTable() instead. */
@@ -113,18 +115,31 @@ class BenchmarkRunner
         ReportGenerator::updateMarkdownFile($filePath, $results);
     }
 
-    private function benchmarkCompiler(string $name, callable $factory, bool $writesSourceMap): array
+    private function runBenchmarks(bool $detailed): array
     {
+        $results = [];
+
+        foreach ($this->compilers as $name => $entry) {
+            $results[$name] = $this->benchmarkCompiler($name, $entry['factory'], $entry['writesSourceMap'], $detailed);
+        }
+
+        return $results;
+    }
+
+    private function benchmarkCompiler(string $name, callable $factory, bool $writesSourceMap, bool $detailed): array
+    {
+        $samples = [];
+
         try {
-            [$times, $css, $sourceMap, $returnedMaps, $memDelta] = $this->measureCompiler($name, $factory);
+            [$css, $sourceMap, $returnedMaps, $memDelta] = $this->measureCompiler($name, $factory, $samples);
 
             $this->saveResults($name, $css, $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null);
 
-            $times   = $this->processTimes($times);
-            $cssSize = $this->getCssSize($name);
+            $trimmedTimes = $this->processTimes($samples);
+            $cssSize      = $this->getCssSize($name);
 
             $data = [
-                'time'   => $cssSize !== null ? array_sum($times) / count($times) : 'Error',
+                'time'   => $cssSize !== null ? array_sum($trimmedTimes) / count($trimmedTimes) : 'Error',
                 'size'   => $cssSize,
                 'memory' => $memDelta,
             ];
@@ -139,8 +154,6 @@ class BenchmarkRunner
                     $data['time']      = 'N/A';
                 }
             }
-
-            return $data;
         } catch (Throwable $e) {
             $data = [
                 'time'   => 'Error: ' . $e->getMessage(),
@@ -151,17 +164,22 @@ class BenchmarkRunner
             if ($this->sourceMaps) {
                 $data['sourceMap'] = 'N/A';
             }
-
-            return $data;
         }
+
+        if ($detailed) {
+            $data['samplesSeconds'] = $samples;
+            $data['statistics']     = is_float($data['time']) ? TimingStatistics::calculate($samples) : null;
+        }
+
+        return $data;
     }
 
     /**
-     * @return array{list<float>, string, ?string, bool, float}
+     * @param  list<float>  $samples
+     * @return array{string, ?string, bool, float}
      */
-    private function measureCompiler(string $name, callable $factory): array
+    private function measureCompiler(string $name, callable $factory, array &$samples): array
     {
-        $times        = [];
         $css          = '';
         $sourceMap    = null;
         $returnedMaps = true;
@@ -182,7 +200,7 @@ class BenchmarkRunner
                 $result = $compiler?->compile($this->code, $this->sourceFile, $this->sourceMaps)
                     ?? $this->compileCold($name, $factory);
 
-                $times[] = (hrtime(true) - $start) / 1e9;
+                $samples[] = (hrtime(true) - $start) / 1e9;
 
                 $css          = $result->css;
                 $sourceMap    = $result->sourceMap;
@@ -193,7 +211,7 @@ class BenchmarkRunner
 
             $memDelta = (memory_get_peak_usage() - $memBaseline) / 1024 / 1024;
 
-            return [$times, $css, $sourceMap, $returnedMaps, $memDelta];
+            return [$css, $sourceMap, $returnedMaps, $memDelta];
         } finally {
             $this->closeCompiler($compiler);
         }

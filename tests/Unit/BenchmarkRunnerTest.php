@@ -470,6 +470,54 @@ describe('run()', function () {
         expect($result)->toBe([]);
     });
 
+    test('reports all measured times and keeps time as the trimmed mean in seconds', function () {
+        $result = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(5)
+            ->setTrimCount(2)
+            ->setWarmupRuns(2)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('detailed', fn() => $this->mockAdapter)
+            ->runDetailed()['detailed'];
+
+        $samples = $result['samplesSeconds'];
+
+        sort($samples);
+
+        expect($this->mockAdapter->warmupCount)->toBe(2)
+            ->and($samples)->toHaveCount(5)
+            ->and($result['statistics']['count'])->toBe(5)
+            ->and($result['time'])->toBe($samples[2])
+            ->and($result['statistics']['medianMs'])->toBe($samples[2] * 1000.0)
+            ->and($result['statistics']['meanMs'])->toBe(array_sum($samples) / 5 * 1000.0)
+            ->and($result['statistics']['p95Ms'])->toBe($samples[4] * 1000.0);
+    });
+
+    test('keeps completed samples but omits statistics when a series fails', function () {
+        $result = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(3)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('failing', fn() => new class {
+                private int $calls = 0;
+
+                public function compileString(string $code): string
+                {
+                    if (++$this->calls === 2) {
+                        throw new RuntimeException('Second compilation failed');
+                    }
+
+                    return $code;
+                }
+            })
+            ->runDetailed()['failing'];
+
+        expect($result['time'])->toBe('Error: Second compilation failed')
+            ->and($result['samplesSeconds'])->toHaveCount(1)
+            ->and($result['statistics'])->toBeNull();
+    });
+
     test('getCssSize returns null when file does not exist', function () {
         $runner     = new BenchmarkRunner();
         $reflection = new ReflectionMethod($runner, 'getCssSize');
@@ -509,9 +557,11 @@ describe('run()', function () {
             ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
 
         $runner->run();
+
         expect(is_file($mapFile))->toBe($enabled);
 
         file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
+
         $runner->run();
 
         expect($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe(array_fill(0, 6, $enabled))
@@ -583,10 +633,12 @@ describe('run()', function () {
                     return new CompilationResult($code ?? '', ++$this->calls === 1 ? null : '{"sources": ["test.scss"]}');
                 }
             })
-            ->run()['partial-map'];
+            ->runDetailed()['partial-map'];
 
         expect($result['time'])->toBe('N/A')
             ->and($result['sourceMap'])->toBe('Unavailable')
+            ->and($result['samplesSeconds'])->toHaveCount(2)
+            ->and($result['statistics'])->toBeNull()
             ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-partial-map.css.map')->not->toBeFile();
     });
 
@@ -604,6 +656,7 @@ describe('run()', function () {
             ->addCompiler('object-compiler', fn() => $this->mockAdapterWithSourceMap);
 
         set_error_handler(static fn(): bool => true, E_WARNING);
+
         try {
             $result = $runner->run()['object-compiler'];
         } finally {

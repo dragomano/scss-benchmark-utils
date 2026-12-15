@@ -152,6 +152,30 @@ measured time, and the compiler is responsible for the map file. When a compiler
 does not produce a map for every timed call, its time is reported as `N/A` in the
 map series. Use separate output directories to keep the artifacts from both series.
 
+#### Detailed timing statistics
+
+Use `runDetailed()` on a configured runner to get individual timings and a
+summary for each compiler.
+
+```php
+$results = $runner->runDetailed();
+echo ReportGenerator::formatTable($results);
+```
+
+- `time` remains the trimmed mean in seconds, as in `run()`.
+- `samplesSeconds` contains all completed timed calls in measurement order,
+  excluding warmup.
+- `statistics` contains `count`, `meanMs`, `medianMs`, `p95Ms` and
+  `compilationsPerSecond`, calculated from the full series before trimming.
+  For an even count, the median averages the two middle values. The p95 uses
+  the nearest rank at `ceil(0.95 * count)` in the sorted series, starting at 1.
+  Throughput is the reciprocal of the mean in seconds and is `null` for a zero mean.
+
+Failed and unavailable series retain completed samples for diagnostics and have
+`statistics = null`. The detailed table shows timing columns in milliseconds
+with three decimal places. Use `Bugo\BenchmarkUtils\TimingStatistics::calculate()`
+to calculate the same statistics for a separate series of timings in seconds.
+
 The generated SCSS includes:
 
 - Single-line comments (`//`) and multi-line comments (`/* */`)
