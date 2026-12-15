@@ -85,14 +85,14 @@ class ReportGenerator
         return implode(PHP_EOL, $lines) . PHP_EOL . self::formatTable($results);
     }
 
-    private static function reportCell(string|int|null $value): string
+    private static function reportCell(string|int|null $value, string $lineBreak = ' '): string
     {
         return strtr(htmlspecialchars((string) ($value ?? 'N/A'), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), [
             '\\'   => '\\\\',
             '|'    => '\\|',
-            "\r\n" => ' ',
-            "\r"   => ' ',
-            "\n"   => ' ',
+            "\r\n" => $lineBreak,
+            "\r"   => $lineBreak,
+            "\n"   => $lineBreak,
         ]);
     }
 
@@ -115,21 +115,26 @@ class ReportGenerator
         $table .= ($withSourceMaps ? '------------|' : '') . PHP_EOL;
 
         foreach ($results as $name => $data) {
-            $timeStr = $detailed
-                ? self::formatDetailedTiming($data)
-                : (is_numeric($data['time']) ? number_format($data['time'], 4) : $data['time']);
+            $timing = $detailed
+                ? self::detailedTimingCells($data)
+                : [is_numeric($data['time']) ? number_format($data['time'], 4) : $data['time']];
 
             $sizeStr = is_numeric($data['size']) ? number_format($data['size'], 2) : $data['size'];
             $memStr  = is_numeric($data['memory']) ? number_format($data['memory'], 2) : $data['memory'];
+            $cells   = [$name, ...$timing, $sizeStr, $memStr];
 
-            $table .= "| $name | $timeStr | $sizeStr | $memStr |"
-                . ($withSourceMaps ? ' ' . ($data['sourceMap'] ?? 'N/A') . ' |' : '') . PHP_EOL;
+            if ($withSourceMaps) {
+                $cells[] = $data['sourceMap'] ?? null;
+            }
+
+            $escaped = array_map(static fn(string|int|null $cell): string => self::reportCell($cell, '<br>'), $cells);
+            $table  .= '| ' . implode(' | ', $escaped) . ' |' . PHP_EOL;
         }
 
         return $table;
     }
 
-    private static function formatDetailedTiming(array $data): string
+    private static function detailedTimingCells(array $data): array
     {
         $time       = is_numeric($data['time']) ? number_format((float) $data['time'] * 1000, 3, '.', '') : $data['time'];
         $statistics = $data['statistics'] ?? [];
@@ -140,7 +145,7 @@ class ReportGenerator
             $cells[] = $value === null ? 'N/A' : number_format($value, 3, '.', '');
         }
 
-        return implode(' | ', $cells);
+        return $cells;
     }
 
     public static function updateMarkdownFile(string $filePath, array $results): void

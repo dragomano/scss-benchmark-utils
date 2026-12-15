@@ -112,6 +112,44 @@ describe('ReportGenerator', function () {
                 ->toContain('N/A');
         });
 
+        test('keeps a multiline scssphp diagnostic in a single result cell', function (array $statistics, string $remainingCells) {
+            $diagnostic = <<<'SCSSPHP'
+Error: Undefined variable.
+  ,
+1 | .test { color: $missing; }
+  |                ^^^^^^^^
+  '
+  - 1:16  root stylesheet
+SCSSPHP;
+
+            $table = ReportGenerator::formatTable([
+                'test\adapter|scssphp' => [
+                    'time'      => $diagnostic,
+                    'size'      => 'N/A',
+                    'memory'    => 'N/A',
+                    'sourceMap' => "No <map>|file\r\nCheck\rsettings\nagain",
+                    ...$statistics,
+                ],
+            ]);
+
+            $lines = preg_split('/\r\n|\r|\n/', rtrim($table, "\r\n"));
+
+            expect($lines)->toHaveCount(3)
+                ->and($lines[2])->toBe(
+                    '| test\\\\adapter\\|scssphp | Error: Undefined variable.<br>  ,'
+                    . '<br>1 \\| .test { color: $missing; }<br>  \\|                ^^^^^^^^'
+                    . "<br>  '<br>  - 1:16  root stylesheet"
+                    . $remainingCells
+                    . ' | No &lt;map&gt;\\|file<br>Check<br>settings<br>again |',
+                );
+        })->with([
+            'legacy results'   => [[], ' | N/A | N/A'],
+            'detailed results' => [
+                ['samplesSeconds' => [0.003], 'statistics' => null],
+                ' | 1 | N/A | N/A | N/A | N/A | N/A | N/A',
+            ],
+        ]);
+
         test('formats detailed statistics in milliseconds alongside source map status', function () {
             $table = ReportGenerator::formatTable([
                 'fast' => [
@@ -248,7 +286,8 @@ MARKDOWN;
             $newPrefix = str_replace('- **PHP version**: 8.0.0', '- **PHP version**: ' . PHP_VERSION, $prefix);
 
             foreach (['first/compiler', 'second/compiler', 'second/compiler'] as $compiler) {
-                $results = [$compiler => ['time' => 0.5, 'size' => 50, 'memory' => 5]];
+                $time    = $compiler === 'first/compiler' ? "Error: Undefined variable.\n1 | .test { color: \$missing; }" : 0.5;
+                $results = [$compiler => ['time' => $time, 'size' => 50, 'memory' => 5]];
 
                 ReportGenerator::updateMarkdownFile($file, $results);
 
