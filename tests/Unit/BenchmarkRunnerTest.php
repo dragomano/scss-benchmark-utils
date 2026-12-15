@@ -576,15 +576,158 @@ describe('run()', function () {
         ]);
     });
 
-    test('getCssSize returns null when file does not exist', function () {
-        $runner     = new BenchmarkRunner();
-        $reflection = new ReflectionMethod($runner, 'getCssSize');
+    test('reports the size of the latest CSS after overwriting the same output file', function () {
+        $runner = (new BenchmarkRunner())
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('resized', fn() => new readonly class {
+                public function compileString(string $code): string
+                {
+                    return $code;
+                }
+            });
 
-        $runner->setOutputDir('/nonexistent/directory');
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-resized.css';
 
-        $result = $reflection->invoke($runner, 'nonexistent-compiler');
+        foreach ([1, 4, 7] as $size) {
+            $css    = str_repeat(' ', $size * 1024);
+            $result = $runner->setCode($css)->run()['resized'];
 
-        expect($result)->toBeNull();
+            expect($result['time'])->toBeFloat()
+                ->and($result['size'])->toBe((float) $size)
+                ->and(file_get_contents($cssFile))->toBe($css);
+        }
+    });
+
+    test('measures CSS and returned maps without writing runner artifacts', function (bool $existing) {
+        $dir     = $existing ? $this->tempDir : $this->tempDir . '/unused';
+        $cssFile = $dir . DIRECTORY_SEPARATOR . 'result-no-write.css';
+        $mapFile = $cssFile . '.map';
+
+        if ($existing) {
+            file_put_contents($cssFile, 'old css');
+            file_put_contents($mapFile, 'old map');
+        }
+
+        $report = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setSaveArtifacts(false)
+            ->setVerifyCssStability(true)
+            ->setSourceMaps(true)
+            ->setRuns(2)
+            ->setWarmupRuns(0)
+            ->setOutputDir($dir)
+            ->addCompiler('no-write', fn() => $this->mockAdapterWithSourceMap)
+            ->runReport();
+
+        $result = $report['results']['no-write'];
+
+        expect($result['time'])->toBeFloat()
+            ->and($result['size'])->toBe(strlen('.test { color: orange; }') / 1024.0)
+            ->and($result['sourceMap'])->toBe('Returned without saving')
+            ->and($result['statistics']['count'])->toBe(2)
+            ->and($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe([true, true])
+            ->and(ReportGenerator::formatReport($report))->toContain(
+                '| Save runner artifacts | No |',
+                '| Verify CSS stability | Yes |',
+                '| Returned without saving |',
+            );
+
+        if ($existing) {
+            expect(file_get_contents($cssFile))->toBe('old css')
+                ->and(file_get_contents($mapFile))->toBe('old map');
+        } else {
+            expect(is_dir($dir))->toBeFalse();
+        }
+    })->with([true, false]);
+
+    test('reports a CSS write failure even when an output path already exists', function () {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-blocked.css';
+
+        mkdir($cssFile);
+
+        $runner = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('blocked', fn() => $this->mockAdapter);
+
+        set_error_handler(static fn(): bool => true, E_WARNING);
+        try {
+            $result = $runner->runDetailed()['blocked'];
+        } finally {
+            restore_error_handler();
+        }
+
+        expect($result['time'])->toBe("Error: Unable to write CSS: $cssFile")
+            ->and($result['size'])->toBe('N/A')
+            ->and($result['statistics'])->toBeNull()
+            ->and($result['samplesSeconds'])->toHaveCount(1);
+    });
+
+    test('checks CSS stability per compiler in both modes and keeps earlier artifacts on failure', function (BenchmarkMode $mode) {
+        $state       = (object) ['calls' => 0];
+        $existingCss = $this->tempDir . DIRECTORY_SEPARATOR . 'result-unstable.css';
+
+        file_put_contents($existingCss, 'old css');
+
+        $results = (new BenchmarkRunner())
+            ->setMode($mode)
+            ->setCode('.test { color: red; }')
+            ->setVerifyCssStability(true)
+            ->setRuns(3)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('unstable', fn() => new readonly class ($state) {
+                public function __construct(private stdClass $state) {}
+
+                public function compileString(string $code): string
+                {
+                    return $code . str_repeat(' ', ++$this->state->calls);
+                }
+            })
+            ->addCompiler('blue', fn() => clone $this->mockAdapter)
+            ->addCompiler('orange', fn() => clone $this->mockAdapterWithSourceMap)
+            ->runDetailed();
+
+        expect($results['unstable']['time'])->toBe('Error: CSS output changed at sample 2')
+            ->and($results['unstable']['samplesSeconds'])->toHaveCount(2)
+            ->and($results['unstable']['statistics'])->toBeNull()
+            ->and(file_get_contents($existingCss))->toBe('old css')
+            ->and($results['blue']['time'])->toBeFloat()
+            ->and($results['orange']['time'])->toBeFloat()
+            ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-blue.css'))->toContain('blue')
+            ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-orange.css'))->toContain('orange');
+    })->with([BenchmarkMode::Cold, BenchmarkMode::Warm]);
+
+    test('ignores warmup CSS and map variations when checking stability', function () {
+        $result = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setSourceMaps(true)
+            ->setVerifyCssStability(true)
+            ->setRuns(2)
+            ->setWarmupRuns(1)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('varying-map', fn() => new class implements CompilerAdapterInterface {
+                private int $calls = 0;
+
+                public function warmup(?string $code, ?string $sourceFile): void
+                {
+                    $this->compile('.warmup { color: blue; }', $sourceFile);
+                }
+
+                public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
+                {
+                    return new CompilationResult($code ?? '', '{"sample": ' . ++$this->calls . '}');
+                }
+            })
+            ->run()['varying-map'];
+
+        expect($result['time'])->toBeFloat()
+            ->and(file_get_contents($this->tempDir . DIRECTORY_SEPARATOR . 'result-varying-map.css.map'))
+            ->toBe('{"sample": 3}');
     });
 
     test('keeps legacy compiler bridge for result objects', function () {
@@ -642,11 +785,12 @@ describe('run()', function () {
             ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map')->not->toBeFile();
     });
 
-    test('reports unavailable maps and compiler-managed map writes', function () {
+    test('reports unavailable maps and compiler-managed map writes', function (bool $saveArtifacts) {
         $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'compiler.css.map';
         $results = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
             ->setSourceMaps(true)
+            ->setSaveArtifacts($saveArtifacts)
             ->setRuns(2)
             ->setWarmupRuns(0)
             ->setOutputDir($this->tempDir)
@@ -670,9 +814,10 @@ describe('run()', function () {
             ->and($results['writes-map']['time'])->toBeFloat()
             ->and($results['writes-map']['sourceMap'])->toBe('Written during compilation')
             ->and($mapFile)->toBeFile()
+            ->and(is_file($this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css'))->toBe($saveArtifacts)
             ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css.map')->not->toBeFile()
             ->and(ReportGenerator::formatTable($results))->toContain('| Source map |', '| Unavailable |', '| Written during compilation |');
-    });
+    })->with([true, false]);
 
     test('excludes time if any measured call fails to return a requested map', function () {
         $result = (new BenchmarkRunner())

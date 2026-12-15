@@ -21,6 +21,10 @@ class BenchmarkRunner
 
     private bool $sourceMaps = false;
 
+    private bool $saveArtifacts = true;
+
+    private bool $verifyCssStability = false;
+
     private ?string $outputDir = null;
 
     private ?string $code = null;
@@ -65,6 +69,20 @@ class BenchmarkRunner
     public function setSourceMaps(bool $enabled): self
     {
         $this->sourceMaps = $enabled;
+
+        return $this;
+    }
+
+    public function setSaveArtifacts(bool $enabled): self
+    {
+        $this->saveArtifacts = $enabled;
+
+        return $this;
+    }
+
+    public function setVerifyCssStability(bool $enabled): self
+    {
+        $this->verifyCssStability = $enabled;
 
         return $this;
     }
@@ -124,6 +142,8 @@ class BenchmarkRunner
             'jitSetting'          => $jitSetting === false ? null : $jitSetting,
             'mode'                => $this->mode->value,
             'sourceMaps'          => $this->sourceMaps,
+            'saveArtifacts'       => $this->saveArtifacts,
+            'verifyCssStability'  => $this->verifyCssStability,
             'seriesPerCompiler'   => 1,
             'warmupsPerSeries'    => max(0, $this->warmupRuns),
             'samplesPerSeries'    => $samplesPerSeries,
@@ -172,14 +192,11 @@ class BenchmarkRunner
         try {
             [$css, $sourceMap, $returnedMaps, $memDelta] = $this->measureCompiler($name, $factory, $samples);
 
-            $this->saveResults($name, $css, $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null);
-
             $trimmedTimes = $this->processTimes($samples);
-            $cssSize      = $this->getCssSize($name);
 
             $data = [
-                'time'   => $cssSize !== null ? array_sum($trimmedTimes) / count($trimmedTimes) : 'Error',
-                'size'   => $cssSize,
+                'time'   => array_sum($trimmedTimes) / count($trimmedTimes),
+                'size'   => strlen($css) / 1024.0,
                 'memory' => $memDelta,
             ];
 
@@ -187,11 +204,17 @@ class BenchmarkRunner
                 if ($writesSourceMap) {
                     $data['sourceMap'] = 'Written during compilation';
                 } elseif ($returnedMaps) {
-                    $data['sourceMap'] = 'Saved after timing';
+                    $data['sourceMap'] = $this->saveArtifacts ? 'Saved after timing' : 'Returned without saving';
                 } else {
                     $data['sourceMap'] = 'Unavailable';
                     $data['time']      = 'N/A';
                 }
+            }
+
+            if ($this->saveArtifacts) {
+                $mapToSave = $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null;
+
+                $this->saveResults($name, $css, $mapToSave);
             }
         } catch (Throwable $e) {
             $data = [
@@ -240,6 +263,10 @@ class BenchmarkRunner
                     ?? $this->compileCold($name, $factory);
 
                 $samples[] = (hrtime(true) - $start) / 1e9;
+
+                if ($this->verifyCssStability && $i > 0 && $result->css !== $css) {
+                    throw new RuntimeException('CSS output changed at sample ' . ($i + 1));
+                }
 
                 $css          = $result->css;
                 $sourceMap    = $result->sourceMap;
@@ -354,26 +381,18 @@ class BenchmarkRunner
     {
         $cssFile = $this->getCssFile($name);
 
-        file_put_contents($cssFile, $css, LOCK_EX);
+        $this->writeArtifact($cssFile, $css, 'CSS');
 
         if ($sourceMap !== null) {
-            $mapFile = $this->getMapFile($name);
-
-            if (file_put_contents($mapFile, $sourceMap, LOCK_EX) !== strlen($sourceMap)) {
-                throw new RuntimeException("Unable to write source map: $mapFile");
-            }
+            $this->writeArtifact($cssFile . '.map', $sourceMap, 'source map');
         }
     }
 
-    private function getCssSize(string $name): ?float
+    private function writeArtifact(string $path, string $contents, string $type): void
     {
-        $cssFile = $this->getCssFile($name);
-
-        if (file_exists($cssFile)) {
-            return filesize($cssFile) / 1024;
+        if (@file_put_contents($path, $contents, LOCK_EX) !== strlen($contents)) {
+            throw new RuntimeException("Unable to write $type: $path");
         }
-
-        return null;
     }
 
     private function getCssFile(string $name): string
@@ -382,10 +401,5 @@ class BenchmarkRunner
         $package   = str_replace('/', '-', $name);
 
         return $outputDir . DIRECTORY_SEPARATOR . "result-$package.css";
-    }
-
-    private function getMapFile(string $name): string
-    {
-        return $this->getCssFile($name) . '.map';
     }
 }

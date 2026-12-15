@@ -27,6 +27,8 @@ class ReportGenerator
             'opcache.jit setting'    => $conditions['jitSetting'],
             'Benchmark mode'         => $conditions['mode'],
             'Source maps requested'  => $conditions['sourceMaps'] ? 'Yes' : 'No',
+            'Save runner artifacts'  => ($conditions['saveArtifacts'] ?? true) ? 'Yes' : 'No',
+            'Verify CSS stability'   => ($conditions['verifyCssStability'] ?? false) ? 'Yes' : 'No',
             'Series per compiler'    => $conditions['seriesPerCompiler'],
             'Warmups per series'     => $conditions['warmupsPerSeries'],
             'Samples per series'     => $conditions['samplesPerSeries'],
