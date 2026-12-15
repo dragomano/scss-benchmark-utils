@@ -901,7 +901,8 @@ describe('run()', function () {
     });
 
     test('uses the requested sourcemap mode for every timed call regardless of existing files', function (bool $enabled) {
-        $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css';
+        $mapFile = $cssFile . '.map';
         $runner  = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
             ->setSourceMaps($enabled)
@@ -914,13 +915,19 @@ describe('run()', function () {
 
         expect(is_file($mapFile))->toBe($enabled);
 
+        file_put_contents($cssFile, 'old css');
         file_put_contents($mapFile, '{"sources": ["cached.scss"]}');
 
-        $runner->run();
+        $result = $runner->run()['object-compiler'];
 
-        expect($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe(array_fill(0, 6, $enabled))
-            ->and(file_get_contents($mapFile))
-            ->toBe($enabled ? '{"sources": ["test.scss"]}' : '{"sources": ["cached.scss"]}');
+        expect($result['time'])->toBeFloat()
+            ->and($this->mockAdapterWithSourceMap->sourceMapRequests)->toBe(array_fill(0, 6, $enabled))
+            ->and(file_get_contents($cssFile))->toBe('.test { color: orange; }')
+            ->and(is_file($mapFile))->toBe($enabled);
+
+        if ($enabled) {
+            expect(file_get_contents($mapFile))->toBe('{"sources": ["test.scss"]}');
+        }
     })->with([false, true]);
 
     test('keeps the default series free of maps', function () {
@@ -939,7 +946,14 @@ describe('run()', function () {
     });
 
     test('reports unavailable maps and compiler-managed map writes', function (bool $saveArtifacts) {
-        $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'compiler.css.map';
+        $mapFile   = $this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css.map';
+        $staleMap  = $this->tempDir . DIRECTORY_SEPARATOR . 'result-no-map.css.map';
+        $failedMap = $this->tempDir . DIRECTORY_SEPARATOR . 'result-failing.css.map';
+
+        file_put_contents($mapFile, 'old compiler map');
+        file_put_contents($staleMap, 'old map');
+        file_put_contents($failedMap, 'old map from successful compilation');
+
         $results = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
             ->setSourceMaps(true)
@@ -966,13 +980,19 @@ describe('run()', function () {
             ->and($results['failing']['sourceMap'])->toBe('N/A')
             ->and($results['writes-map']['time'])->toBeFloat()
             ->and($results['writes-map']['sourceMap'])->toBe('Written during compilation')
-            ->and($mapFile)->toBeFile()
+            ->and(file_get_contents($failedMap))->toBe('old map from successful compilation')
+            ->and(is_file($staleMap))->toBe(! $saveArtifacts)
+            ->and(file_get_contents($mapFile))->toBe('{"sources": ["test.scss"]}')
             ->and(is_file($this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css'))->toBe($saveArtifacts)
-            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-writes-map.css.map')->not->toBeFile()
             ->and(ReportGenerator::formatTable($results))->toContain('| Source map |', '| Unavailable |', '| Written during compilation |');
     })->with([true, false]);
 
     test('excludes time if any measured call fails to return a requested map', function () {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-partial-map.css';
+        $mapFile = $cssFile . '.map';
+
+        file_put_contents($mapFile, 'old map');
+
         $result = (new BenchmarkRunner())
             ->setCode('.test { color: red; }')
             ->setSourceMaps(true)
@@ -995,7 +1015,37 @@ describe('run()', function () {
             ->and($result['sourceMap'])->toBe('Unavailable')
             ->and($result['samplesSeconds'])->toHaveCount(2)
             ->and($result['statistics'])->toBeNull()
-            ->and($this->tempDir . DIRECTORY_SEPARATOR . 'result-partial-map.css.map')->not->toBeFile();
+            ->and(file_get_contents($cssFile))->toBe('.test { color: red; }')
+            ->and($mapFile)->not->toBeFile();
+    });
+
+    test('reports a stale sourcemap removal failure before replacing CSS', function () {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-blocked-map.css';
+        $mapFile = $cssFile . '.map';
+
+        file_put_contents($cssFile, 'previous CSS');
+
+        mkdir($mapFile);
+
+        $runner = (new BenchmarkRunner())
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('blocked-map', fn() => $this->mockAdapter);
+
+        set_error_handler(static fn(): bool => true, E_WARNING);
+
+        try {
+            $result = $runner->runDetailed()['blocked-map'];
+        } finally {
+            restore_error_handler();
+        }
+
+        expect($result['time'])->toBe("Error: Unable to remove stale source map: $mapFile")
+            ->and($result['samplesSeconds'])->toHaveCount(1)
+            ->and($result['statistics'])->toBeNull()
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(is_dir($mapFile))->toBeTrue();
     });
 
     test('reports a failed sourcemap write in map mode', function () {

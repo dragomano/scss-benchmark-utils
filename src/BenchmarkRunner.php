@@ -227,7 +227,7 @@ class BenchmarkRunner
             if ($this->saveArtifacts) {
                 $mapToSave = $this->sourceMaps && ! $writesSourceMap && $returnedMaps ? $sourceMap : null;
 
-                $this->saveResults($name, $css, $mapToSave);
+                $this->saveResults($name, $css, $mapToSave, $writesSourceMap);
             }
         } catch (Throwable $e) {
             $data = [
@@ -398,14 +398,24 @@ class BenchmarkRunner
         return $inputs;
     }
 
-    private function saveResults(string $name, string $css, ?string $sourceMap): void
+    private function saveResults(string $name, string $css, ?string $sourceMap, bool $writesSourceMap): void
     {
         $cssFile = $this->getCssFile($name);
+        $mapFile = $cssFile . '.map';
+
+        if (
+            ! $writesSourceMap
+            && $sourceMap === null
+            && (file_exists($mapFile) || is_link($mapFile))
+            && ! @unlink($mapFile)
+        ) {
+            throw new RuntimeException("Unable to remove stale source map: $mapFile");
+        }
 
         $this->writeArtifact($cssFile, $css, 'CSS');
 
         if ($sourceMap !== null) {
-            $this->writeArtifact($cssFile . '.map', $sourceMap, 'source map');
+            $this->writeArtifact($mapFile, $sourceMap, 'source map');
         }
     }
 

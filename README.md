@@ -158,14 +158,17 @@ configured to write its own map during the call, register it with
 `addCompiler($name, $factory, writesSourceMap: true)`. That write is part of the
 measured time, and the compiler is responsible for the map file. When a compiler
 does not produce a map for every timed call, its time is reported as `N/A` in the
-map series. Use separate output directories to keep the artifacts from both series.
+map series. Before saving CSS without a replacement map, the runner removes the
+previous `.css.map` it manages. If removal fails, the runner reports an error and
+leaves the previous CSS in place. Use separate output directories to keep the
+artifacts from both series.
 
 #### Artifact saving and CSS stability
 
 The runner saves the final CSS and any returned source map by default. Call
-`setSaveArtifacts(false)` to skip both writes. CSS size is calculated from the
-returned string in either mode. An adapter configured to write its own files
-can still do so during compilation.
+`setSaveArtifacts(false)` to skip runner writes and map cleanup. CSS size is
+calculated from the returned string in either mode. An adapter configured to
+write its own files can still do so during compilation.
 
 Enable `setVerifyCssStability(true)` to check that every measured call for each
 compiler returns the same CSS bytes. The SHA-256 comparison runs after stopping the
