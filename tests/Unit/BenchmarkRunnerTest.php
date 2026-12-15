@@ -464,8 +464,7 @@ describe('run()', function () {
     test('processTimes returns empty array when given empty array', function () {
         $runner     = new BenchmarkRunner();
         $reflection = new ReflectionMethod($runner, 'processTimes');
-
-        $result = $reflection->invoke($runner, []);
+        $result     = $reflection->invoke($runner, []);
 
         expect($result)->toBe([]);
     });
@@ -516,6 +515,65 @@ describe('run()', function () {
         expect($result['time'])->toBe('Error: Second compilation failed')
             ->and($result['samplesSeconds'])->toHaveCount(1)
             ->and($result['statistics'])->toBeNull();
+    });
+
+    test('reports the run configuration and fingerprints both configured inputs', function () {
+        $file         = $this->tempDir . '/fixture.scss';
+        $fileContents = '.file { content: "цвет"; }' . "\r\n";
+        $code         = '.string { color: blue; }';
+
+        file_put_contents($file, $fileContents);
+
+        $report = (new BenchmarkRunner())
+            ->setMode(BenchmarkMode::Cold)
+            ->setWarmupRuns(1)
+            ->setRuns(4)
+            ->setTrimCount(3)
+            ->setSourceFile($file)
+            ->setCode($code)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('test/compiler', fn() => new class {
+                public function compileFile(string $path): string
+                {
+                    return file_get_contents($path);
+                }
+            })
+            ->runReport([
+                'test/compiler' => ['version' => '2.1.0', 'outputStyle' => 'expanded'],
+                'other/compiler' => ['version' => '1.0'],
+            ]);
+
+        expect($report['conditions'])->toMatchArray([
+            'phpVersion'          => PHP_VERSION,
+            'phpSapi'             => PHP_SAPI,
+            'mode'                => 'cold',
+            'sourceMaps'          => false,
+            'seriesPerCompiler'   => 1,
+            'warmupsPerSeries'    => 1,
+            'samplesPerSeries'    => 4,
+            'operationsPerSample' => 1,
+            'requestedTrimPerEnd' => 3,
+            'plannedTrimPerEnd'   => 1,
+        ])
+            ->and($report['conditions']['os'])->not->toBeEmpty()
+            ->and($report['inputs'])->toBe([
+                'file'   => ['name' => 'fixture.scss', 'bytes' => strlen($fileContents), 'sha256' => hash('sha256', $fileContents)],
+                'string' => ['bytes' => strlen($code), 'sha256' => hash('sha256', $code)],
+            ])
+            ->and($report['compilers'])->toBe(['test/compiler' => ['version' => '2.1.0', 'outputStyle' => 'expanded']])
+            ->and($report['results']['test/compiler']['samplesSeconds'])->toHaveCount(4);
+    });
+
+    test('reports an unavailable file without substituting the string fingerprint', function () {
+        $report = (new BenchmarkRunner())
+            ->setSourceFile($this->tempDir . '/missing.scss')
+            ->setCode('')
+            ->runReport();
+
+        expect($report['inputs'])->toBe([
+            'file'   => ['name' => 'missing.scss', 'bytes' => null, 'sha256' => null],
+            'string' => ['bytes' => 0, 'sha256' => hash('sha256', '')],
+        ]);
     });
 
     test('getCssSize returns null when file does not exist', function () {

@@ -6,6 +6,89 @@ namespace Bugo\BenchmarkUtils;
 
 class ReportGenerator
 {
+    /**
+     * Render the complete Markdown report returned by BenchmarkRunner::runReport().
+     */
+    public static function formatReport(array $report): string
+    {
+        $conditions = $report['conditions'];
+        $results    = $report['results'];
+        $jit        = match ($conditions['jitActive']) {
+            true    => 'On',
+            false   => 'Off',
+            default => 'Unknown',
+        };
+
+        $settings = [
+            'OS'                     => $conditions['os'],
+            'PHP version'            => $conditions['phpVersion'],
+            'PHP SAPI'               => $conditions['phpSapi'],
+            'JIT active'             => $jit,
+            'opcache.jit setting'    => $conditions['jitSetting'],
+            'Benchmark mode'         => $conditions['mode'],
+            'Source maps requested'  => $conditions['sourceMaps'] ? 'Yes' : 'No',
+            'Series per compiler'    => $conditions['seriesPerCompiler'],
+            'Warmups per series'     => $conditions['warmupsPerSeries'],
+            'Samples per series'     => $conditions['samplesPerSeries'],
+            'Operations per sample'  => $conditions['operationsPerSample'],
+            'Requested trim per end' => $conditions['requestedTrimPerEnd'],
+            'Planned trim per end'   => $conditions['plannedTrimPerEnd'],
+        ];
+
+        $lines = ['## Run conditions', '', '| Setting | Value |', '| --- | --- |'];
+
+        foreach ($settings as $name => $value) {
+            $lines[] = "| $name | " . self::reportCell($value) . ' |';
+        }
+
+        $lines[] = '';
+        $lines[] = '| SCSS input | File | Bytes | SHA-256 |';
+        $lines[] = '| --- | --- | ---: | --- |';
+
+        foreach ($report['inputs'] as $kind => $input) {
+            $lines[] = '| ' . implode(' | ', [
+                self::reportCell($kind),
+                self::reportCell($input['name'] ?? null),
+                self::reportCell($input['bytes']),
+                self::reportCell($input['sha256']),
+            ]) . ' |';
+        }
+
+        if ($report['inputs'] === []) {
+            $lines[] = '| Not provided | N/A | N/A | N/A |';
+        }
+
+        $lines[] = '';
+        $lines[] = '| Compiler | Version | CSS output style |';
+        $lines[] = '| --- | --- | --- |';
+
+        foreach (array_keys($results) as $name) {
+            $metadata = $report['compilers'][$name] ?? [];
+            $lines[]  = '| ' . implode(' | ', [
+                self::reportCell($name),
+                self::reportCell($metadata['version'] ?? null),
+                self::reportCell($metadata['outputStyle'] ?? null),
+            ]) . ' |';
+        }
+
+        $lines[] = '';
+        $lines[] = '## Results';
+        $lines[] = '';
+
+        return implode(PHP_EOL, $lines) . PHP_EOL . self::formatTable($results);
+    }
+
+    private static function reportCell(string|int|null $value): string
+    {
+        return strtr(htmlspecialchars((string) ($value ?? 'N/A'), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8'), [
+            '\\'   => '\\\\',
+            '|'    => '\\|',
+            "\r\n" => ' ',
+            "\r"   => ' ',
+            "\n"   => ' ',
+        ]);
+    }
+
     public static function formatTable(array $results): string
     {
         $withSourceMaps = array_column($results, 'sourceMap')  !== [];

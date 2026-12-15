@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\ReportGenerator;
+use Bugo\BenchmarkUtils\BenchmarkRunner;
 
 beforeEach(function () {
     $this->tempDir = sys_get_temp_dir() . '/benchmark_report_test_' . uniqid();
@@ -15,6 +16,58 @@ afterEach(function () {
 });
 
 describe('ReportGenerator', function () {
+    describe('formatReport()', function () {
+        test('renders environment, input fingerprint, compiler metadata and detailed results', function (?bool $jit, string $expectedJit) {
+            $code = '.example { color: red; }';
+            $report = (new BenchmarkRunner())
+                ->setSourceMaps(true)
+                ->setCode($code)
+                ->setRuns(2)
+                ->setWarmupRuns(0)
+                ->setOutputDir($this->tempDir)
+                ->addCompiler('test/compiler', fn() => new class {
+                    public function compileString(string $code): string
+                    {
+                        return $code;
+                    }
+                })
+                ->runReport(['test/compiler' => ['version' => '2.1.0', 'outputStyle' => "compressed|custom\nprofile"]]);
+
+            $report['conditions']['jitActive'] = $jit;
+            $report['conditions']['jitSetting'] = $jit === null ? null : 'tracing';
+
+            $markdown = ReportGenerator::formatReport($report);
+
+            expect($markdown)
+                ->toContain('## Run conditions', '## Results')
+                ->toContain('| PHP version | ' . PHP_VERSION . ' |')
+                ->toContain("| JIT active | $expectedJit |")
+                ->toContain('| opcache.jit setting | ' . ($jit === null ? 'N/A' : 'tracing') . ' |')
+                ->toContain('| Benchmark mode | warm |', '| Source maps requested | Yes |')
+                ->toContain('| Planned trim per end | 0 |', '| Operations per sample | 1 |')
+                ->toContain('| string | N/A | ' . strlen($code) . ' | ' . hash('sha256', $code) . ' |')
+                ->toContain('| test/compiler | 2.1.0 | compressed\\|custom profile |')
+                ->toContain('| Compiler | Trimmed mean (ms) |', '| Unavailable |');
+        })->with([[true, 'On'], [false, 'Off'], [null, 'Unknown']]);
+
+        test('labels omitted input and compiler metadata', function () {
+            $report = (new BenchmarkRunner())
+                ->setRuns(1)
+                ->setWarmupRuns(0)
+                ->setOutputDir($this->tempDir)
+                ->addCompiler('test/compiler', fn() => new class {
+                    public function compileString(string $code): string
+                    {
+                        return $code;
+                    }
+                })
+                ->runReport();
+
+            expect(ReportGenerator::formatReport($report))
+                ->toContain('| Not provided | N/A | N/A | N/A |', '| test/compiler | N/A | N/A |');
+        });
+    });
+
     describe('formatTable()', function () {
         test('formats numeric results correctly', function () {
             $results = [

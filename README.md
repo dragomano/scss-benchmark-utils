@@ -176,6 +176,36 @@ Failed and unavailable series retain completed samples for diagnostics and have
 with three decimal places. Use `Bugo\BenchmarkUtils\TimingStatistics::calculate()`
 to calculate the same statistics for a separate series of timings in seconds.
 
+#### Reporting benchmark conditions
+
+Use `runReport()` on a configured runner to collect the measured results and
+their conditions together. Pass the version and CSS output style for each
+compiler by its registered name when those values are known.
+
+```php
+$report = $runner->runReport([
+    'scssphp/scssphp' => [
+        'version' => '2.1.0', // Use the version installed for this run.
+        'outputStyle' => 'compressed',
+    ],
+]);
+
+$markdown = ReportGenerator::formatReport($report);
+file_put_contents(__DIR__ . '/benchmark-run.md', $markdown);
+```
+
+The report records the OS, PHP and JIT status, cold or warm mode, source map
+setting, and the number of series, warmups, samples, operations and trimmed
+samples. It records sizes in bytes and SHA-256 hashes for the supplied SCSS.
+When both a file and a string are set, each is listed separately because the
+adapter chooses which input it uses. The file fingerprint describes the entry
+file after timing. Use the same input throughout the series. Imports are
+outside the fingerprint.
+
+Missing file contents and compiler metadata are shown as `N/A`. Each
+`runReport()` call measures one series per compiler and returns its detailed
+results under `results`. Use `formatTable()` when only the results table is needed.
+
 The generated SCSS includes:
 
 - Single-line comments (`//`) and multi-line comments (`/* */`)

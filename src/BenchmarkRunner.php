@@ -103,6 +103,45 @@ class BenchmarkRunner
         return $this->runBenchmarks(true);
     }
 
+    /**
+     * Run one detailed series per compiler and capture its benchmark conditions.
+     *
+     * @param  array<string, array{version?: ?string, outputStyle?: ?string}>  $compilerMetadata
+     */
+    public function runReport(array $compilerMetadata = []): array
+    {
+        $code             = $this->code;
+        $sourceFile       = $this->sourceFile;
+        $samplesPerSeries = max(0, $this->runs);
+        $status           = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+        $jitSetting       = ini_get('opcache.jit');
+
+        $conditions = [
+            'os'                  => OsDetector::detect(function_exists('exec') ? PHP_OS_FAMILY : ''),
+            'phpVersion'          => PHP_VERSION,
+            'phpSapi'             => PHP_SAPI,
+            'jitActive'           => $status['jit']['on'] ?? null,
+            'jitSetting'          => $jitSetting === false ? null : $jitSetting,
+            'mode'                => $this->mode->value,
+            'sourceMaps'          => $this->sourceMaps,
+            'seriesPerCompiler'   => 1,
+            'warmupsPerSeries'    => max(0, $this->warmupRuns),
+            'samplesPerSeries'    => $samplesPerSeries,
+            'operationsPerSample' => 1,
+            'requestedTrimPerEnd' => max(0, $this->trimCount),
+            'plannedTrimPerEnd'   => $this->trimPerEnd($samplesPerSeries),
+        ];
+
+        $results = $this->runDetailed();
+
+        return [
+            'conditions' => $conditions,
+            'inputs'     => $this->describeInputs($code, $sourceFile),
+            'compilers'  => array_intersect_key($compilerMetadata, $results),
+            'results'    => $results,
+        ];
+    }
+
     /** @deprecated Use ReportGenerator::formatTable() instead. */
     public static function formatTable(array $results): string
     {
@@ -273,8 +312,7 @@ class BenchmarkRunner
 
         sort($times);
 
-        $maxTrim = (int) floor((count($times) - 1) / 2);
-        $trim    = min($this->trimCount, $maxTrim);
+        $trim = $this->trimPerEnd(count($times));
 
         for ($i = 0; $i < $trim; $i++) {
             array_shift($times);
@@ -282,6 +320,34 @@ class BenchmarkRunner
         }
 
         return $times;
+    }
+
+    private function trimPerEnd(int $sampleCount): int
+    {
+        return max(0, min($this->trimCount, intdiv($sampleCount - 1, 2)));
+    }
+
+    private function describeInputs(?string $code, ?string $sourceFile): array
+    {
+        $inputs = [];
+
+        if ($sourceFile !== null && $sourceFile !== '') {
+            $contents       = is_file($sourceFile) ? @file_get_contents($sourceFile) : false;
+            $inputs['file'] = [
+                'name'   => basename($sourceFile),
+                'bytes'  => $contents === false ? null : strlen($contents),
+                'sha256' => $contents === false ? null : hash('sha256', $contents),
+            ];
+        }
+
+        if ($code !== null) {
+            $inputs['string'] = [
+                'bytes'  => strlen($code),
+                'sha256' => hash('sha256', $code),
+            ];
+        }
+
+        return $inputs;
     }
 
     private function saveResults(string $name, string $css, ?string $sourceMap): void
