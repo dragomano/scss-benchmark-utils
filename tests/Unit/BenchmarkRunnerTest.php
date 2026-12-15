@@ -195,7 +195,8 @@ MARKDOWN;
 
         expect($content)->toContain('new/compiler')
             ->toContain('0.5000')
-            ->and($content)->toContain(ReportGenerator::formatTable($results));
+            ->and(str_replace("\r\n", "\n", $content))->toContain(str_replace(PHP_EOL, "\n", ReportGenerator::formatTable($results)))
+            ->and($content)->toContain('*Note: These results are approximate.*');
     });
 });
 

@@ -4,8 +4,12 @@ declare(strict_types=1);
 
 namespace Bugo\BenchmarkUtils;
 
+use RuntimeException;
+
 class ReportGenerator
 {
+    private const string TABLE_SEPARATOR = '/^ {0,3}\|[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/D';
+
     /**
      * Render the complete Markdown report returned by BenchmarkRunner::runReport().
      */
@@ -141,24 +145,92 @@ class ReportGenerator
 
     public static function updateMarkdownFile(string $filePath, array $results): void
     {
-        if (! file_exists($filePath)) {
+        $path = realpath($filePath);
+
+        if ($path === false || ! is_file($path)) {
             return;
         }
 
-        $content = file_get_contents($filePath);
-        $content = preg_replace('/- \*\*OS\*\*: .+/', '- **OS**: ' . OsDetector::detect(), $content);
-        $content = preg_replace('/- \*\*PHP version\*\*: .+/', '- **PHP version**: ' . PHP_VERSION, (string) $content);
+        $original = @file_get_contents($path);
 
-        $tableStart = strpos((string) $content, '| Compiler');
-
-        if ($tableStart === false) {
-            return;
+        if ($original === false) {
+            throw new RuntimeException("Unable to read Markdown report: $filePath");
         }
 
-        $tableOld = substr((string) $content, $tableStart);
-        $newTable = self::formatTable($results);
-        $content  = str_replace($tableOld, $newTable, $content);
+        // Keep each original line ending so content outside the table stays intact.
+        $bom               = str_starts_with($original, "\xEF\xBB\xBF") ? "\xEF\xBB\xBF" : '';
+        $lines             = preg_split('/(\r\n|\n|\r)/', substr($original, strlen($bom)), -1, PREG_SPLIT_DELIM_CAPTURE);
+        $fence             = null;
+        $environmentFields = [];
 
-        file_put_contents($filePath, $content);
+        for ($i = 0, $count = count($lines); $i < $count; $i += 2) {
+            $line = $lines[$i];
+
+            if (preg_match('/^ {0,3}(`{3,}|~{3,})(.*)$/D', $line, $matches)) {
+                if ($fence === null) {
+                    $fence = $matches[1];
+                } elseif (str_starts_with($matches[1], $fence) && trim($matches[2]) === '') {
+                    $fence = null;
+                }
+
+                continue;
+            }
+
+            if ($fence !== null) {
+                continue;
+            }
+
+            if (preg_match('/^( {0,3}-[ \t]+\*\*(OS|PHP version)\*\*:)/', $line, $matches)) {
+                $environmentFields[$matches[2]] ??= [$i, $matches[1]];
+            }
+
+            if (! preg_match('/^ {0,3}\|[ \t]*Compiler[ \t]*\|[ \t]*(?:Time(?: \((?:sec|s|ms)\))?|Trimmed mean \(ms\))[ \t]*\|/', $line)
+                || ! preg_match(self::TABLE_SEPARATOR, $lines[$i + 2] ?? '')) {
+                continue;
+            }
+
+            $end = $i + 4;
+
+            while (preg_match('/^ {0,3}\|.*\|/', $lines[$end] ?? '')
+                && ! preg_match(self::TABLE_SEPARATOR, $lines[$end + 2] ?? '')) {
+                $end += 2;
+            }
+
+            foreach ($environmentFields as $field => [$index, $prefix]) {
+                $lines[$index] = $prefix . ' ' . ($field === 'OS' ? OsDetector::detect() : PHP_VERSION);
+            }
+
+            $table = str_replace(PHP_EOL, $lines[$i + 1], rtrim(self::formatTable($results), "\r\n"));
+
+            array_splice($lines, $i, $end - $i - 1, [$table]);
+
+            $updated = $bom . implode('', $lines);
+            if ($updated !== $original) {
+                self::replaceMarkdownFile($path, $updated);
+            }
+
+            return;
+        }
+    }
+
+    private static function replaceMarkdownFile(string $path, string $content): void
+    {
+        $directory   = dirname($path);
+        $permissions = fileperms($path);
+        $temporary   = @tempnam($directory, '.benchmark-');
+
+        try {
+            if ($temporary === false || dirname($temporary) !== $directory
+                || $permissions === false || ! is_writable($path)
+                || @file_put_contents($temporary, $content) !== strlen($content)
+                || ! @chmod($temporary, $permissions & 0777)
+                || ! @rename($temporary, $path)) {
+                throw new RuntimeException("Unable to replace Markdown report: $path");
+            }
+        } finally {
+            if ($temporary !== false && is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
     }
 }

@@ -119,6 +119,10 @@ echo ReportGenerator::formatTable($results);
 ReportGenerator::updateMarkdownFile('benchmark.md', $results);
 ```
 
+`updateMarkdownFile()` replaces the first compiler timing table in an existing
+Markdown report and refreshes the OS and PHP version bullets above it. It preserves
+the rest of the document, including later tables and notes.
+
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
 Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
 

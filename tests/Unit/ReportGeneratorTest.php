@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\ReportGenerator;
 use Bugo\BenchmarkUtils\BenchmarkRunner;
+use Bugo\BenchmarkUtils\MarkdownFileFailures;
+use Bugo\BenchmarkUtils\OsDetector;
+
+require_once __DIR__ . '/../MarkdownFileFailures.php';
 
 beforeEach(function () {
     $this->tempDir = sys_get_temp_dir() . '/benchmark_report_test_' . uniqid();
@@ -19,6 +23,7 @@ describe('ReportGenerator', function () {
     describe('formatReport()', function () {
         test('renders environment, input fingerprint, compiler metadata and detailed results', function (?bool $jit, string $expectedJit) {
             $code = '.example { color: red; }';
+
             $report = (new BenchmarkRunner())
                 ->setSourceMaps(true)
                 ->setCode($code)
@@ -183,7 +188,125 @@ MARKDOWN;
             $content = file_get_contents($filePath);
 
             expect($content)->toContain('new/compiler')
-                ->toContain('0.5000');
+                ->toContain('0.5000')
+                ->toContain('- **OS**: ' . OsDetector::detect())
+                ->toContain('- **PHP version**: ' . PHP_VERSION)
+                ->toContain('*Note: These results are approximate.*');
+        });
+
+        test('preserves the surrounding document and the next table on each update', function (string $eol) {
+            $prefix = implode($eol, [
+                '# Benchmark',
+                '',
+                '- **PHP version**: 8.0.0',
+                '',
+                '~~~markdown',
+                '- **OS**: example only',
+                '| Compiler | Time (sec) |',
+                '| --- | --- |',
+                '| example/compiler | 1.0 |',
+                '~~~',
+                '',
+                '```markdown',
+                '| Compiler | Time (sec) |',
+                '| --- | --- |',
+                '| fenced/compiler | 2.0 |',
+                '```',
+                '',
+                '| Compiler | Version | CSS output style |',
+                '|---|---|---|',
+                '| stable/compiler | 1.0 | expanded |',
+                '',
+                '## Results',
+                '',
+                '',
+            ]);
+
+            $old = implode($eol, [
+                '| Compiler | Time (sec) | CSS Size (KB) | Memory (MB) |',
+                '|:---|---:|---:|---:|',
+                '| old/compiler | 1.0000 | 100.00 | 10.00 |',
+            ]);
+
+            $suffix = $eol . implode($eol, [
+                '| Comparison | Version |',
+                '| --- | --- |',
+                '| another/compiler | 3.0 |',
+                '',
+                '## Interpretation',
+                '',
+                '- **PHP version**: historical value',
+                'Keep the notes and trailing blank line.',
+                '',
+                '',
+            ]);
+
+            $file = $this->tempDir . '/benchmark.md';
+
+            file_put_contents($file, $prefix . $old . $suffix);
+
+            $newPrefix = str_replace('- **PHP version**: 8.0.0', '- **PHP version**: ' . PHP_VERSION, $prefix);
+
+            foreach (['first/compiler', 'second/compiler', 'second/compiler'] as $compiler) {
+                $results = [$compiler => ['time' => 0.5, 'size' => 50, 'memory' => 5]];
+
+                ReportGenerator::updateMarkdownFile($file, $results);
+
+                $table = str_replace(PHP_EOL, $eol, rtrim(ReportGenerator::formatTable($results), "\r\n"));
+
+                expect(file_get_contents($file))->toBe($newPrefix . $table . $suffix);
+            }
+        })->with(["\n", "\r\n"]);
+
+        test('preserves a UTF-8 BOM and the absence of a final newline', function () {
+            $file = $this->tempDir . '/benchmark.md';
+
+            file_put_contents($file, "\xEF\xBB\xBF| Compiler | Time (sec) |\n| --- | --- |\n| old/compiler | 1.0 |");
+
+            ReportGenerator::updateMarkdownFile($file, []);
+
+            $table = str_replace(PHP_EOL, "\n", rtrim(ReportGenerator::formatTable([]), "\r\n"));
+            expect(file_get_contents($file))->toBe("\xEF\xBB\xBF" . $table);
+        });
+
+        test('keeps the original bytes and cleans up when updating fails', function (string $failure) {
+            $file     = $this->tempDir . '/benchmark.md';
+            $original = "| Compiler | Time (sec) |\n| --- | --- |\n| old/compiler | 1.0 |\n\nKeep this.";
+
+            file_put_contents($file, $original);
+
+            MarkdownFileFailures::${$failure} = realpath($file);
+            try {
+                expect(fn() => ReportGenerator::updateMarkdownFile($file, []))->toThrow(RuntimeException::class);
+            } finally {
+                MarkdownFileFailures::${$failure} = null;
+            }
+
+            expect(file_get_contents($file))->toBe($original)
+                ->and(scandir($this->tempDir))->toBe(['.', '..', 'benchmark.md']);
+        })->with(['readPath', 'replacePath']);
+
+        test('updates the results table in a detailed report without touching compiler metadata', function () {
+            $report   = (new BenchmarkRunner())->runReport();
+            $file     = $this->tempDir . '/benchmark.md';
+            $original = ReportGenerator::formatReport($report);
+
+            file_put_contents($file, $original);
+
+            $results = ['new/compiler' => [
+                'time'           => 0.1,
+                'size'           => 3,
+                'memory'         => 1,
+                'samplesSeconds' => [0.1],
+                'statistics'     => null,
+            ]];
+
+            ReportGenerator::updateMarkdownFile($file, $results);
+            ReportGenerator::updateMarkdownFile($file, $results);
+
+            expect(file_get_contents($file))->toBe(
+                str_replace(ReportGenerator::formatTable([]), ReportGenerator::formatTable($results), $original),
+            );
         });
 
         test('does not fail on missing file', function () {
@@ -192,13 +315,15 @@ MARKDOWN;
         });
 
         test('does not fail when table is missing', function () {
-            $markdown = "# Benchmark\n\nNo table here";
+            $markdown = "# Benchmark\n\n- **PHP version**: old\n\n| Compiler | Time (sec) |\nNo separator here";
             $filePath = $this->tempDir . '/benchmark.md';
 
             file_put_contents($filePath, $markdown);
 
             expect(fn() => ReportGenerator::updateMarkdownFile($filePath, []))
                 ->not->toThrow(Exception::class);
+
+            expect(file_get_contents($filePath))->toBe($markdown);
         });
     });
 });
