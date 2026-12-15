@@ -517,6 +517,96 @@ describe('run()', function () {
             ->and($result['statistics'])->toBeNull();
     });
 
+    test('excludes allocations made only during warmup from the PHP peak increase', function () {
+        $adapter = new class (1024 ** 2) implements CompilerAdapterInterface {
+            public int $warmupBytes = 0;
+
+            public function __construct(private readonly int $outputBytes) {}
+
+            public function warmup(?string $code, ?string $sourceFile): void
+            {
+                $buffer = str_repeat('w', $this->outputBytes * 8);
+                $this->warmupBytes = strlen($buffer);
+            }
+
+            public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
+            {
+                return new CompilationResult(str_pad('/* output */', $this->outputBytes));
+            }
+        };
+
+        $result = (new BenchmarkRunner())
+            ->setRuns(2)
+            ->setWarmupRuns(1)
+            ->setSaveArtifacts(false)
+            ->addCompiler('warmup-allocation', fn() => $adapter)
+            ->run()['warmup-allocation'];
+
+        expect($adapter->warmupBytes)->toBe(8 * 1024 ** 2)
+            ->and($result['memory'])->toBeGreaterThanOrEqual(1.0)
+            ->and($result['memory'])->toBeLessThan(6.0);
+    });
+
+    test('releases the previous CSS and source map before the next timed call', function (bool $verifyCssStability) {
+        $entryUsage = new ArrayObject();
+
+        $runner = (new BenchmarkRunner())
+            ->setWarmupRuns(0)
+            ->setSourceMaps(true)
+            ->setSaveArtifacts(false)
+            ->setVerifyCssStability($verifyCssStability)
+            ->addCompiler('large-output', fn() => new readonly class ($entryUsage) implements CompilerAdapterInterface {
+                public function __construct(private ArrayObject $entryUsage) {}
+
+                public function warmup(?string $code, ?string $sourceFile): void {}
+
+                public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
+                {
+                    $this->entryUsage[] = memory_get_usage();
+
+                    return new CompilationResult(str_pad('/* output */', 2 * 1024 ** 2), str_pad('{"version":3}', 1024 ** 2));
+                }
+            });
+
+        $single = $runner->setRuns(1)->run()['large-output'];
+        $result = $runner->setRuns(3)->run()['large-output'];
+        $usage  = $entryUsage->getArrayCopy();
+
+        expect($result['time'])->toBeFloat()
+            ->and($usage)->toHaveCount(4)
+            ->and(max($usage) - min($usage))->toBeLessThan(512 * 1024)
+            ->and($result['memory'])->toBeGreaterThanOrEqual(3.0)
+            ->and(abs($result['memory'] - $single['memory']))->toBeLessThan(0.5);
+    })->with([false, true]);
+
+    test('counts compiler creation only when it happens during the measured series', function (BenchmarkMode $mode, float $minimum, float $maximum) {
+        $result = (new BenchmarkRunner())
+            ->setMode($mode)
+            ->setCode('.test { color: red; }')
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setSaveArtifacts(false)
+            ->addCompiler('factory-allocation', fn() => new readonly class (2 * 1024 ** 2) {
+                private string $workspace;
+
+                public function __construct(int $bufferSize)
+                {
+                    $this->workspace = str_repeat('x', $bufferSize);
+                }
+
+                public function compileString(string $code): string
+                {
+                    return $code . '/* ' . strlen($this->workspace) . ' */';
+                }
+            })
+            ->run()['factory-allocation'];
+
+        expect($result['memory'])->toBeGreaterThanOrEqual($minimum)->toBeLessThan($maximum);
+    })->with([
+        'cold' => [BenchmarkMode::Cold, 2.0, 6.0],
+        'warm' => [BenchmarkMode::Warm, 0.0, 0.5],
+    ]);
+
     test('reports the run configuration and fingerprints both configured inputs', function () {
         $file         = $this->tempDir . '/fixture.scss';
         $fileContents = '.file { content: "цвет"; }' . "\r\n";

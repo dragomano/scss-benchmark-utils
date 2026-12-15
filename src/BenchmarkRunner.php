@@ -144,6 +144,7 @@ class BenchmarkRunner
             'sourceMaps'          => $this->sourceMaps,
             'saveArtifacts'       => $this->saveArtifacts,
             'verifyCssStability'  => $this->verifyCssStability,
+            'memoryMetric'        => 'Increase in PHP-managed peak memory above usage after warmup (MiB). Child-process memory is excluded.',
             'seriesPerCompiler'   => 1,
             'warmupsPerSeries'    => max(0, $this->warmupRuns),
             'samplesPerSeries'    => $samplesPerSeries,
@@ -244,28 +245,36 @@ class BenchmarkRunner
     {
         $css          = '';
         $sourceMap    = null;
+        $cssHash      = null;
         $returnedMaps = true;
         $compiler     = $this->mode === BenchmarkMode::Warm
             ? $this->resolveCompilerAdapter($name, $factory())
             : null;
 
         try {
+            $this->warmup($name, $factory, $compiler);
+
             gc_collect_cycles();
             memory_reset_peak_usage();
 
             $memBaseline = memory_get_usage();
 
-            $this->warmup($name, $factory, $compiler);
-
             for ($i = 0; $i < $this->runs; $i++) {
+                unset($css, $sourceMap);
+
                 $start  = hrtime(true);
                 $result = $compiler?->compile($this->code, $this->sourceFile, $this->sourceMaps)
                     ?? $this->compileCold($name, $factory);
 
                 $samples[] = (hrtime(true) - $start) / 1e9;
 
-                if ($this->verifyCssStability && $i > 0 && $result->css !== $css) {
-                    throw new RuntimeException('CSS output changed at sample ' . ($i + 1));
+                if ($this->verifyCssStability) {
+                    $hash = hash('sha256', $result->css, true);
+                    $cssHash ??= $hash;
+
+                    if ($hash !== $cssHash) {
+                        throw new RuntimeException('CSS output changed at sample ' . ($i + 1));
+                    }
                 }
 
                 $css          = $result->css;
@@ -275,7 +284,7 @@ class BenchmarkRunner
                 unset($result);
             }
 
-            $memDelta = (memory_get_peak_usage() - $memBaseline) / 1024 / 1024;
+            $memDelta = (memory_get_peak_usage() - $memBaseline) / (1024.0 ** 2);
 
             return [$css, $sourceMap, $returnedMaps, $memDelta];
         } finally {

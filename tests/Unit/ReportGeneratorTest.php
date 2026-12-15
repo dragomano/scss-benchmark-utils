@@ -44,6 +44,7 @@ describe('ReportGenerator', function () {
                 ->toContain("| JIT active | $expectedJit |")
                 ->toContain('| opcache.jit setting | ' . ($jit === null ? 'N/A' : 'tracing') . ' |')
                 ->toContain('| Benchmark mode | warm |', '| Source maps requested | Yes |')
+                ->toContain('| Memory metric | Increase in PHP-managed peak memory above usage after warmup (MiB). Child-process memory is excluded. |')
                 ->toContain('| Planned trim per end | 0 |', '| Operations per sample | 1 |')
                 ->toContain('| string | N/A | ' . strlen($code) . ' | ' . hash('sha256', $code) . ' |')
                 ->toContain('| test/compiler | 2.1.0 | compressed\\|custom profile |')
@@ -85,7 +86,7 @@ describe('ReportGenerator', function () {
 
             $table = ReportGenerator::formatTable($results);
 
-            expect($table)->toContain('| Compiler | Time (sec) | CSS Size (KB) | Memory (MB) |')
+            expect($table)->toContain('| Compiler | Time (sec) | CSS Size (KB) | PHP peak increase (MiB) |')
                 ->toContain('test/compiler-a')
                 ->toContain('test/compiler-b');
         });

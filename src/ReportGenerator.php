@@ -29,6 +29,7 @@ class ReportGenerator
             'Source maps requested'  => $conditions['sourceMaps'] ? 'Yes' : 'No',
             'Save runner artifacts'  => ($conditions['saveArtifacts'] ?? true) ? 'Yes' : 'No',
             'Verify CSS stability'   => ($conditions['verifyCssStability'] ?? false) ? 'Yes' : 'No',
+            'Memory metric'          => $conditions['memoryMetric'] ?? null,
             'Series per compiler'    => $conditions['seriesPerCompiler'],
             'Warmups per series'     => $conditions['warmupsPerSeries'],
             'Samples per series'     => $conditions['samplesPerSeries'],
@@ -100,7 +101,7 @@ class ReportGenerator
             ? 'Trimmed mean (ms) | Samples | Mean (ms) | Median (ms) | p95 (ms) | Compilations/s'
             : 'Time (sec)';
 
-        $table = "| Compiler | $timingHeader | CSS Size (KB) | Memory (MB) |"
+        $table = "| Compiler | $timingHeader | CSS Size (KB) | PHP peak increase (MiB) |"
             . ($withSourceMaps ? ' Source map |' : '') . PHP_EOL;
 
         $table .= $detailed

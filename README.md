@@ -160,7 +160,7 @@ returned string in either mode. An adapter configured to write its own files
 can still do so during compilation.
 
 Enable `setVerifyCssStability(true)` to check that every measured call for each
-compiler returns the same CSS bytes. The comparison runs after stopping the
+compiler returns the same CSS bytes. The SHA-256 comparison runs after stopping the
 timer and skips warmups. On the first mismatch, the series reports an error,
 keeps completed timing samples in the detailed result and skips saving its
 artifacts. Compiler series are checked independently, and source map bytes may
@@ -189,6 +189,18 @@ Failed and unavailable series retain completed samples for diagnostics and have
 `statistics = null`. The detailed table shows timing columns in milliseconds
 with three decimal places. Use `Bugo\BenchmarkUtils\TimingStatistics::calculate()`
 to calculate the same statistics for a separate series of timings in seconds.
+
+#### Reading the PHP memory metric
+
+The `memory` value is the increase in PHP-managed peak memory during the measured
+series, in MiB. Its baseline is the PHP memory in use after warmup. Warm mode
+therefore starts with the warmed compiler already in memory. Cold mode includes
+creation and release as part of each measured call.
+
+The runner releases the previous CSS and map before each measured call and saves
+the final result after measuring memory. The metric excludes allocations in
+native code outside PHP's allocator and in child processes such as Dart Sass.
+Use it alongside the timing results as a PHP memory indicator.
 
 #### Reporting benchmark conditions
 
