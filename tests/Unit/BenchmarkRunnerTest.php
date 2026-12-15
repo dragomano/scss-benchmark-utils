@@ -114,6 +114,68 @@ describe('BenchmarkRunner', function () {
         expect($result)->toBe($runner);
     });
 
+    test('rejects invalid counts without starting the compiler or touching artifacts', function (string $setter, int $count, string $message) {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-configured.css';
+        $mapFile = $cssFile . '.map';
+
+        file_put_contents($cssFile, 'previous CSS');
+        file_put_contents($mapFile, 'previous map');
+
+        $factoryCalls = 0;
+        $adapter      = $this->mockAdapterWithSourceMap;
+
+        $runner = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(2)
+            ->setWarmupRuns(1)
+            ->setTrimCount(1)
+            ->setSourceMaps(true)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('configured', static function () use (&$factoryCalls, $adapter): CompilerAdapterInterface {
+                $factoryCalls++;
+
+                return $adapter;
+            });
+
+        expect(fn() => $runner->{$setter}($count)->runReport())
+            ->toThrow(InvalidArgumentException::class, "$message, got $count");
+
+        expect($factoryCalls)->toBe(0)
+            ->and($adapter->warmupCount)->toBe(0)
+            ->and($adapter->sourceMapRequests)->toBe([])
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(file_get_contents($mapFile))->toBe('previous map');
+
+        $report = $runner->runReport();
+
+        expect($report['conditions'])->toMatchArray([
+            'samplesPerSeries'    => 2,
+            'warmupsPerSeries'    => 1,
+            'requestedTrimPerEnd' => 1,
+            'plannedTrimPerEnd'   => 0,
+        ])->and($report['results']['configured']['time'])->toBeFloat();
+    })->with([
+        'zero measured runs'     => ['setRuns', 0, 'Number of measured runs must be at least 1'],
+        'negative measured runs' => ['setRuns', -1, 'Number of measured runs must be at least 1'],
+        'negative warmup runs'   => ['setWarmupRuns', -1, 'Number of warmup runs must be non-negative'],
+        'negative trim count'    => ['setTrimCount', -1, 'Trim count must be non-negative'],
+    ]);
+
+    test('accepts one measured run with zero warmups and trim', function () {
+        $result = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setTrimCount(0)
+            ->setSaveArtifacts(false)
+            ->addCompiler('minimum', fn() => $this->mockAdapter)
+            ->runDetailed()['minimum'];
+
+        expect($result['samplesSeconds'])->toHaveCount(1)
+            ->and($result['time'])->toBe($result['samplesSeconds'][0])
+            ->and($this->mockAdapter->warmupCount)->toBe(0);
+    });
+
     test('setOutputDir returns self for fluent interface', function () {
         $runner = new BenchmarkRunner();
         $result = $runner->setOutputDir($this->tempDir);

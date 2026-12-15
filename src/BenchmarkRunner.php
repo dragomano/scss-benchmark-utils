@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Bugo\BenchmarkUtils;
 
+use InvalidArgumentException;
 use RuntimeException;
 use Throwable;
 
@@ -40,6 +41,10 @@ class BenchmarkRunner
 
     public function setRuns(int $runs): self
     {
+        if ($runs < 1) {
+            throw new InvalidArgumentException("Number of measured runs must be at least 1, got $runs");
+        }
+
         $this->runs = $runs;
 
         return $this;
@@ -47,6 +52,10 @@ class BenchmarkRunner
 
     public function setWarmupRuns(int $warmupRuns): self
     {
+        if ($warmupRuns < 0) {
+            throw new InvalidArgumentException("Number of warmup runs must be non-negative, got $warmupRuns");
+        }
+
         $this->warmupRuns = $warmupRuns;
 
         return $this;
@@ -54,6 +63,10 @@ class BenchmarkRunner
 
     public function setTrimCount(int $trimCount): self
     {
+        if ($trimCount < 0) {
+            throw new InvalidArgumentException("Trim count must be non-negative, got $trimCount");
+        }
+
         $this->trimCount = $trimCount;
 
         return $this;
@@ -128,11 +141,10 @@ class BenchmarkRunner
      */
     public function runReport(array $compilerMetadata = []): array
     {
-        $code             = $this->code;
-        $sourceFile       = $this->sourceFile;
-        $samplesPerSeries = max(0, $this->runs);
-        $status           = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
-        $jitSetting       = ini_get('opcache.jit');
+        $code       = $this->code;
+        $sourceFile = $this->sourceFile;
+        $status     = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+        $jitSetting = ini_get('opcache.jit');
 
         $conditions = [
             'os'                  => OsDetector::detect(function_exists('exec') ? PHP_OS_FAMILY : ''),
@@ -146,11 +158,11 @@ class BenchmarkRunner
             'verifyCssStability'  => $this->verifyCssStability,
             'memoryMetric'        => 'Increase in PHP-managed peak memory above usage after warmup (MiB). Child-process memory is excluded.',
             'seriesPerCompiler'   => 1,
-            'warmupsPerSeries'    => max(0, $this->warmupRuns),
-            'samplesPerSeries'    => $samplesPerSeries,
+            'warmupsPerSeries'    => $this->warmupRuns,
+            'samplesPerSeries'    => $this->runs,
             'operationsPerSample' => 1,
-            'requestedTrimPerEnd' => max(0, $this->trimCount),
-            'plannedTrimPerEnd'   => $this->trimPerEnd($samplesPerSeries),
+            'requestedTrimPerEnd' => $this->trimCount,
+            'plannedTrimPerEnd'   => $this->trimPerEnd($this->runs),
         ];
 
         $results = $this->runDetailed();
@@ -360,7 +372,7 @@ class BenchmarkRunner
 
     private function trimPerEnd(int $sampleCount): int
     {
-        return max(0, min($this->trimCount, intdiv($sampleCount - 1, 2)));
+        return min($this->trimCount, intdiv($sampleCount - 1, 2));
     }
 
     private function describeInputs(?string $code, ?string $sourceFile): array

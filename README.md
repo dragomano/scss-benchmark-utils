@@ -126,6 +126,10 @@ the rest of the document, including later tables and notes.
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
 Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
 
+Use at least one measured run with `setRuns()`. Zero is valid for `setWarmupRuns()`
+and `setTrimCount()`. Invalid counts raise `InvalidArgumentException` when setting
+the value. Trimming leaves at least one sample in each completed series.
+
 #### Choosing a benchmark mode
 
 - **Warm** is the default. `setMode(BenchmarkMode::Warm)` creates one compiler per
