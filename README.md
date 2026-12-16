@@ -30,6 +30,10 @@ $os = OsDetector::detect();
 // macOS: "Darwin 23.0.0"
 ```
 
+If the Windows version command is unavailable, fails, or returns an
+unrecognized version, `OsDetector` uses the system name and release from
+`php_uname()`.
+
 ### ScssGenerator
 
 Generates complex SCSS code for benchmarking compilers:

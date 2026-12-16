@@ -22,20 +22,21 @@ class OsDetector
 
     private static function getWindowsVersion(): string
     {
-        exec('cmd /c ver', $output);
+        if (function_exists('exec') && @exec('cmd /c ver 2>&1', $output, $exitCode) !== false && $exitCode === 0) {
+            return self::parseWindowsVersion(implode("\n", $output));
+        }
 
-        return self::parseWindowsVersion(implode("\n", $output));
+        return self::defaultVersion();
     }
 
     private static function parseWindowsVersion(string $verOutput): string
     {
-        if (! preg_match('/\[Version ([\d.]+)]/', $verOutput, $matches)) {
+        if (! preg_match('/\[Version (\d+\.\d+\.(\d+)(?:\.\d+)*)\]/', $verOutput, $matches)) {
             return self::defaultVersion();
         }
 
         $build    = $matches[1];
-        $parts    = explode('.', $build);
-        $buildNum = isset($parts[2]) ? (int) $parts[2] : 0;
+        $buildNum = (int) $matches[2];
 
         $os      = self::getWindowsName($buildNum);
         $release = self::getWindowsRelease($buildNum);

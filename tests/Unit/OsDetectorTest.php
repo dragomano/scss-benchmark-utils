@@ -3,6 +3,9 @@
 declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\OsDetector;
+use Bugo\BenchmarkUtils\WindowsVersionCommand;
+
+require_once __DIR__ . '/../WindowsVersionCommand.php';
 
 describe('detect()', function () {
     beforeEach(function () {
@@ -36,21 +39,79 @@ describe('detect()', function () {
     })->onlyOnWindows();
 });
 
+test('falls back when the Windows version command fails', function (string|false $lastLine, int $exitCode) {
+    WindowsVersionCommand::$response = [$lastLine, ['Microsoft Windows [Version 10.0.22621.1]'], $exitCode];
+
+    try {
+        expect(OsDetector::detect('Windows'))->toBe(php_uname('s') . ' ' . php_uname('r'));
+    } finally {
+        WindowsVersionCommand::$response = null;
+    }
+})->with([
+    'nonzero exit code'     => ['Microsoft Windows [Version 10.0.22621.1]', 1],
+    'could not run command' => [false, 0],
+]);
+
+test('generates and updates reports with exec disabled', function () {
+    $report = tempnam(sys_get_temp_dir(), 'benchmark-');
+
+    try {
+        file_put_contents($report, "- **OS**: Previous OS\n\n| Compiler | Time (sec) |\n| --- | --- |\n| old | 1.0 |\n");
+
+        $script = <<<'PHP'
+require 'vendor/autoload.php';
+
+if (function_exists('exec')) {
+    throw new RuntimeException('Expected exec to be disabled.');
+}
+
+echo Bugo\BenchmarkUtils\OsDetector::detect('Windows'), PHP_EOL;
+echo (new Bugo\BenchmarkUtils\BenchmarkRunner())->runReport()['conditions']['os'];
+
+Bugo\BenchmarkUtils\ReportGenerator::updateMarkdownFile($argv[1], ['new' => ['time' => 0.5, 'size' => 1, 'memory' => 0]]);
+PHP;
+
+        $process = proc_open(
+            [PHP_BINARY, '-d', 'disable_functions=exec', '-r', $script, $report],
+            [1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+            $pipes,
+            dirname(__DIR__, 2),
+        );
+
+        expect(is_resource($process))->toBeTrue();
+
+        $output = stream_get_contents($pipes[1]);
+
+        fclose($pipes[1]);
+
+        $exitCode = proc_close($process);
+        $fallback = php_uname('s') . ' ' . php_uname('r');
+
+        expect($exitCode)->toBe(0, $output)
+            ->and($output)->toBe($fallback . PHP_EOL . $fallback)
+            ->and(file_get_contents($report))->toContain("- **OS**: $fallback\n", '| new | 0.5000 |');
+    } finally {
+        unlink($report);
+    }
+});
+
 describe('parseWindowsVersion()', function () {
     beforeEach(function () {
         $this->method = new ReflectionMethod(OsDetector::class, 'parseWindowsVersion');
     });
 
-    test('returns default version on invalid input', function () {
-        expect($this->method->invoke(null, 'invalid output'))
+    test('returns default version on invalid input', function (string $output) {
+        expect($this->method->invoke(null, $output))
             ->toBe(php_uname('s') . ' ' . php_uname('r'));
-    });
+    })->with(['invalid output', '', 'Microsoft Windows [Version 10.0]', 'Microsoft Windows [Version 10..22621]']);
 
-    test('returns formatted windows version on valid input', function () {
-        expect($this->method->invoke(null, 'Microsoft Windows [Version 10.0.22621.1]'))
-            ->toBe('Windows 11 22H2 (Build 10.0.22621.1)');
-    });
-})->onlyOnWindows();
+    test('returns formatted windows version on valid input', function (string $output, string $version) {
+        expect($this->method->invoke(null, $output))->toBe($version);
+    })->with([
+        ['Microsoft Windows [Version 10.0.22621.1]', 'Windows 11 22H2 (Build 10.0.22621.1)'],
+        ['Microsoft Windows [Version 10.0.19045]', 'Windows 10 Unknown (Build 10.0.19045)'],
+    ]);
+});
 
 describe('getWindowsRelease()', function () {
     beforeEach(function () {
@@ -91,4 +152,4 @@ describe('getWindowsRelease()', function () {
         expect($this->method->invoke(null, 19041))->toBe('Unknown')
             ->and($this->method->invoke(null, 0))->toBe('Unknown');
     });
-})->onlyOnWindows();
+});

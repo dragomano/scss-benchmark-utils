@@ -147,7 +147,7 @@ class BenchmarkRunner
         $jitSetting = ini_get('opcache.jit');
 
         $conditions = [
-            'os'                  => OsDetector::detect(function_exists('exec') ? PHP_OS_FAMILY : ''),
+            'os'                  => OsDetector::detect(),
             'phpVersion'          => PHP_VERSION,
             'phpSapi'             => PHP_SAPI,
             'jitActive'           => $status['jit']['on'] ?? null,
