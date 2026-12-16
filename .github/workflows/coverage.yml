@@ -10,6 +10,8 @@ on:
       - "src/**"
       - "tests/**"
       - "composer.json"
+      - "phpunit.xml"
+      - "rector.php"
       - ".github/workflows/coverage.yml"
 
 permissions:
@@ -37,19 +39,19 @@ jobs:
       - name: Install dependencies
         run: composer install
 
-      - name: Run rector
-        run: composer rector
+      - name: Check Rector
+        run: composer check
 
-      - name: Run pint
-        run: composer pint
+      - name: Check code style
+        run: composer pint -- --test
 
       - name: Run tests
         shell: bash
         run: |
           if [ "${{ matrix.os }}" = "windows-latest" ] && [ "${{ matrix.php }}" = "8.5" ]; then
-            vendor/bin/pest --colors=always --coverage-clover build/logs/clover.xml
+            composer test-coverage -- --coverage-clover build/logs/clover.xml
           else
-            vendor/bin/pest --colors=always
+            composer test
           fi
 
       - name: Upload coverage results to Coveralls
