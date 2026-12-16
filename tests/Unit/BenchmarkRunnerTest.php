@@ -294,6 +294,28 @@ describe('run()', function () {
             ->and($results)->toHaveKey('compiler-b');
     });
 
+    test('runs compilers with numeric names alongside other compilers', function () {
+        $report = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('123', fn() => $this->mockAdapter)
+            ->addCompiler('0123', fn() => $this->mockAdapterWithSourceMap)
+            ->addCompiler('other-compiler', fn() => $this->mockAdapter)
+            ->runReport(['123' => ['version' => '1.2.3']]);
+
+        $results = $report['results'];
+
+        expect(array_keys($results))->toBe([123, '0123', 'other-compiler'])
+            ->and($results[123]['time'])->toBeFloat()
+            ->and($results['0123']['time'])->toBeFloat()
+            ->and($results['other-compiler']['time'])->toBeFloat()
+            ->and(file_get_contents($this->tempDir . '/result-123.css'))->toContain('color: blue')
+            ->and(file_get_contents($this->tempDir . '/result-0123.css'))->toContain('color: orange')
+            ->and(ReportGenerator::formatReport($report))->toContain('| 123 | 1.2.3 |', '| 0123 |');
+    });
+
     test('creates result files', function () {
         $runner = new BenchmarkRunner();
         $runner->setCode('.test { color: red; }');

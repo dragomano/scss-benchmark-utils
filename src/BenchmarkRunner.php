@@ -192,7 +192,13 @@ class BenchmarkRunner
         $results = [];
 
         foreach ($this->compilers as $name => $entry) {
-            $results[$name] = $this->benchmarkCompiler($name, $entry['factory'], $entry['writesSourceMap'], $detailed);
+            // PHP casts names like '123' to integer array keys.
+            $results[$name] = $this->benchmarkCompiler(
+                (string) $name,
+                $entry['factory'],
+                $entry['writesSourceMap'],
+                $detailed,
+            );
         }
 
         return $results;
