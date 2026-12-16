@@ -39,6 +39,18 @@ describe('detect()', function () {
     })->onlyOnWindows();
 });
 
+test('detects the Windows version from a successful command', function () {
+    $version = 'Microsoft Windows [Version 10.0.22621.1]';
+
+    WindowsVersionCommand::$response = [$version, ['', $version], 0];
+
+    try {
+        expect(OsDetector::detect('Windows'))->toBe('Windows 11 22H2 (Build 10.0.22621.1)');
+    } finally {
+        WindowsVersionCommand::$response = null;
+    }
+});
+
 test('falls back when the Windows version command fails', function (string|false $lastLine, int $exitCode) {
     WindowsVersionCommand::$response = [$lastLine, ['Microsoft Windows [Version 10.0.22621.1]'], $exitCode];
 

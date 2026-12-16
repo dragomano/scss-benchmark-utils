@@ -399,6 +399,22 @@ describe('run()', function () {
         'Unicode' => ['acme-Ä', 'acme-ä'],
     ])->onlyOnWindows();
 
+    test('applies the selected case sensitivity to Unicode artifact paths', function () {
+        $runner = (new BenchmarkRunner())
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('acme-tool', fn() => $this->mockAdapter)
+            ->addCompiler('acme-Ä', fn() => $this->mockAdapter)
+            ->addCompiler('acme-ä', fn() => $this->mockAdapter);
+
+        $validate = new ReflectionMethod(BenchmarkRunner::class, 'validateArtifactPaths');
+
+        expect(fn() => $validate->invoke($runner, false))->not->toThrow(InvalidArgumentException::class)
+            ->and(fn() => $validate->invoke($runner, true))->toThrow(
+                InvalidArgumentException::class,
+                'Compilers "acme-Ä" and "acme-ä"',
+            );
+    });
+
     test('handles compiler exception gracefully', function () {
         $runner = new BenchmarkRunner();
         $runner->setCode('.test { color: red; }');
@@ -1210,6 +1226,26 @@ describe('run()', function () {
             ->and(scandir($this->tempDir))->toBe(['.', '..', 'fallback', 'result-protected.css', 'result-protected.css.map'])
             ->and(scandir($fallback))->toBe(['.', '..']);
     })->with(['temporary creation', 'temporary fallback', 'temporary write', 'map move', 'CSS replacement']);
+
+    test('preserves the stale sourcemap when the CSS path is a directory', function () {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-blocked-css.css';
+        $mapFile = $cssFile . '.map';
+
+        mkdir($cssFile);
+
+        file_put_contents($mapFile, 'previous map');
+
+        $result = (new BenchmarkRunner())
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('blocked-css', fn() => $this->mockAdapter)
+            ->run()['blocked-css'];
+
+        expect($result['time'])->toBe("Error: Unable to write CSS: $cssFile")
+            ->and(is_dir($cssFile))->toBeTrue()
+            ->and(file_get_contents($mapFile))->toBe('previous map');
+    });
 
     test('does not discard the map when the previous CSS is read-only', function () {
         $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-read-only.css';

@@ -190,7 +190,7 @@ class BenchmarkRunner
     private function runBenchmarks(bool $detailed): array
     {
         if ($this->saveArtifacts) {
-            $this->validateArtifactPaths();
+            $this->validateArtifactPaths(PHP_OS_FAMILY === 'Windows');
         }
 
         $results = [];
@@ -208,16 +208,16 @@ class BenchmarkRunner
         return $results;
     }
 
-    private function validateArtifactPaths(): void
+    private function validateArtifactPaths(bool $caseInsensitive): void
     {
         $namesByPath = [];
 
         foreach (array_keys($this->compilers) as $name) {
             $path         = $this->getCssFile((string) $name);
-            $key          = PHP_OS_FAMILY === 'Windows' ? strtolower($path) : $path;
+            $key          = $caseInsensitive ? strtolower($path) : $path;
             $previousName = $namesByPath[$key] ?? null;
 
-            if ($previousName === null && PHP_OS_FAMILY === 'Windows') {
+            if ($previousName === null && $caseInsensitive) {
                 $pattern = '~\A' . preg_quote($key, '~') . '\z~iu';
 
                 foreach ($namesByPath as $registeredPath => $registeredName) {
