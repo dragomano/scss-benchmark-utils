@@ -173,6 +173,12 @@ The runner saves the final CSS and any returned source map by default. Call
 calculated from the returned string in either mode. An adapter configured to
 write its own files can still do so during compilation.
 
+Compiler names must produce distinct output paths when artifact saving is enabled.
+The runner replaces `/` with `-` in filenames, so `acme/tool` and `acme-tool`
+produce the same path. A collision raises `InvalidArgumentException` with both
+compiler names and the shared path before any compiler is created.
+On Windows, the check treats ASCII letter case in paths as equivalent.
+
 Enable `setVerifyCssStability(true)` to check that every measured call for each
 compiler returns the same CSS bytes. The SHA-256 comparison runs after stopping the
 timer and skips warmups. On the first mismatch, the series reports an error,

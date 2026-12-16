@@ -189,6 +189,10 @@ class BenchmarkRunner
 
     private function runBenchmarks(bool $detailed): array
     {
+        if ($this->saveArtifacts) {
+            $this->validateArtifactPaths();
+        }
+
         $results = [];
 
         foreach ($this->compilers as $name => $entry) {
@@ -202,6 +206,27 @@ class BenchmarkRunner
         }
 
         return $results;
+    }
+
+    private function validateArtifactPaths(): void
+    {
+        $namesByPath = [];
+
+        foreach (array_keys($this->compilers) as $name) {
+            $path = $this->getCssFile((string) $name);
+            $key  = PHP_OS_FAMILY === 'Windows' ? strtolower($path) : $path;
+
+            if (isset($namesByPath[$key])) {
+                throw new InvalidArgumentException(sprintf(
+                    'Compilers "%s" and "%s" share the artifact path "%s".',
+                    $namesByPath[$key],
+                    $name,
+                    $path,
+                ));
+            }
+
+            $namesByPath[$key] = $name;
+        }
     }
 
     private function benchmarkCompiler(string $name, callable $factory, bool $writesSourceMap, bool $detailed): array

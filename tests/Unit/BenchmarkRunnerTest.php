@@ -342,6 +342,57 @@ describe('run()', function () {
         expect($this->tempDir . DIRECTORY_SEPARATOR . 'result-vendor-package-name.css')->toBeFile();
     });
 
+    test('rejects conflicting artifact paths before creating compilers', function (string $method) {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-acme-tool.css';
+        $mapFile = $cssFile . '.map';
+
+        file_put_contents($cssFile, 'previous CSS');
+        file_put_contents($mapFile, 'previous map');
+
+        $calls   = [];
+        $adapter = $this->mockAdapterWithSourceMap;
+        $runner  = (new BenchmarkRunner())
+            ->setRuns(1)
+            ->setWarmupRuns(1)
+            ->setSourceMaps(true)
+            ->setOutputDir($this->tempDir);
+
+        foreach (['acme/tool', 'acme-tool'] as $name) {
+            $runner->addCompiler($name, static function () use (&$calls, $name, $adapter): CompilerAdapterInterface {
+                $calls[] = $name;
+
+                return $adapter;
+            });
+        }
+
+        expect(fn() => $runner->$method())->toThrow(
+            InvalidArgumentException::class,
+            "Compilers \"acme/tool\" and \"acme-tool\" share the artifact path \"$cssFile\".",
+        );
+
+        expect($calls)->toBe([])
+            ->and($adapter->warmupCount)->toBe(0)
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(file_get_contents($mapFile))->toBe('previous map');
+
+        $results = $runner->setSaveArtifacts(false)->run();
+
+        expect($calls)->toBe(['acme/tool', 'acme-tool'])
+            ->and($results['acme/tool']['time'])->toBeFloat()
+            ->and($results['acme-tool']['time'])->toBeFloat()
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(file_get_contents($mapFile))->toBe('previous map');
+    })->with(['run', 'runDetailed', 'runReport']);
+
+    test('rejects artifact paths differing only in case on Windows', function () {
+        $runner = (new BenchmarkRunner())
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('acme-tool', fn() => $this->mockAdapter)
+            ->addCompiler('Acme-Tool', fn() => $this->mockAdapter);
+
+        expect(fn() => $runner->run())->toThrow(InvalidArgumentException::class, 'Compilers "acme-tool" and "Acme-Tool"');
+    })->skip(PHP_OS_FAMILY !== 'Windows');
+
     test('handles compiler exception gracefully', function () {
         $runner = new BenchmarkRunner();
         $runner->setCode('.test { color: red; }');
