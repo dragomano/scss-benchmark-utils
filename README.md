@@ -3,6 +3,8 @@
 ![PHP](https://img.shields.io/badge/PHP-^8.3-blue.svg?style=flat)
 [![Coverage Status](https://coveralls.io/repos/github/dragomano/scss-benchmark-utils/badge.svg?branch=main)](https://coveralls.io/github/dragomano/scss-benchmark-utils?branch=main)
 
+[По-русски](README.ru.md)
+
 ---
 
 ## Installation
@@ -56,6 +58,15 @@ $scss = ScssGenerator::generate(
 
 // Save to file for benchmarking
 file_put_contents('benchmark.scss', $scss);
+```
+
+`generate()` uses the compatible profile, including the global Sass functions
+supported by scssphp 2.1. Use `generateModern()` with a compiler that supports
+Sass modules, such as Dart Sass. Both methods take the same class count and
+nesting depth.
+
+```php
+$scss = ScssGenerator::generateModern(numClasses: 100, nestedLevels: 3);
 ```
 
 ### BenchmarkRunner

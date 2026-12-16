@@ -20,7 +20,8 @@
   "require-dev": {
     "laravel/pint": "^1.32",
     "pestphp/pest": "^4",
-    "rector/rector": "^2.9"
+    "rector/rector": "^2.9",
+    "scssphp/scssphp": "^2.1"
   },
   "scripts": {
     "check": "vendor/bin/rector process --dry-run --clear-cache",

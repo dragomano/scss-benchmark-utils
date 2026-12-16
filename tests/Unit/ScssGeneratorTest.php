@@ -3,12 +3,46 @@
 declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\ScssGenerator;
+use ScssPhp\ScssPhp\Compiler;
 
 test('generate returns non-empty string', function () {
     $result = ScssGenerator::generate();
 
     expect($result)->toBeString()
         ->and($result)->not->toBeEmpty();
+});
+
+test('scssphp compiles the compatible profile to CSS', function () {
+    $scss = ScssGenerator::generate(numClasses: 25, nestedLevels: 2);
+    $css  = (new Compiler())->compileString($scss)->getCss();
+
+    expect($css)->toContain(
+        ':root {',
+        '.class-24.nested-1.nested-2',
+        '.for-class-20',
+        '.while-class-15',
+        '.modern-color-1-rgb',
+    );
+});
+
+test('the modern profile uses Sass modules for color, list and math functions', function () {
+    $scss = ScssGenerator::generateModern(numClasses: 2, nestedLevels: 2);
+
+    expect($scss)->toStartWith('@use "sass:color";')
+        ->toContain(
+            '@use "sass:list";',
+            '@use "sass:math";',
+            'color.adjust($base-color, $lightness: -15%, $space: hsl)',
+            'color.adjust($base-color, $saturation: -25%, $space: hsl)',
+            'math.min(30%, 100% - color.channel($base-color, "saturation", $space: hsl))',
+            'color.mix($primary-color, $secondary-color, ',
+            'list.length($color-names)',
+            'list.nth($modern-color-spaces, $i)',
+            'math.abs(',
+            'math.round(max(10px, calc(8px + $counter * 0.5px)))',
+        )
+        ->not->toContain('lighten(', 'darken(', 'desaturate(', 'saturate($')
+        ->toMatch('/filter: hue-rotate\(\d+deg\) saturate\(\d+%\);/');
 });
 
 test('generate contains variables', function () {
