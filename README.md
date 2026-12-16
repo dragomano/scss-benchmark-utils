@@ -125,6 +125,9 @@ the rest of the document, including later tables and notes.
 
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
 Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
+These methods must return a CSS string, which may be empty, or an object with
+`getCss(): string` and an optional `getSourceMap(): ?string`. The runner reports
+other return values as compiler errors.
 
 Use at least one measured run with `setRuns()`. Zero is valid for `setWarmupRuns()`
 and `setTrimCount()`. Invalid counts raise `InvalidArgumentException` when setting

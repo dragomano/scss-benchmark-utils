@@ -370,6 +370,43 @@ describe('run()', function () {
             ->and($results['unsupported-compiler']['time'])->toContain('Error');
     });
 
+    test('reports invalid legacy results and accepts an empty CSS string', function () {
+        $factory = static fn(mixed $value) => new readonly class ($value) {
+            public function __construct(private mixed $value) {}
+
+            public function compileString(string $scss): mixed
+            {
+                return $this->value;
+            }
+        };
+
+        $falseCss = $this->tempDir . '/result-legacy-false.css';
+        $nullCss  = $this->tempDir . '/result-legacy-null.css';
+        $emptyCss = $this->tempDir . '/result-legacy-empty.css';
+
+        file_put_contents($falseCss, 'previous CSS');
+
+        $results = (new BenchmarkRunner())
+            ->setCode('.test { color: red; }')
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('legacy-false', fn() => $factory(false))
+            ->addCompiler('legacy-null', fn() => $factory(null))
+            ->addCompiler('legacy-empty', fn() => $factory(''))
+            ->runDetailed();
+
+        expect($results['legacy-false']['time'])->toContain('Error: Compiler legacy-false returned an unsupported result of type bool.')
+            ->and($results['legacy-false']['statistics'])->toBeNull()
+            ->and(file_get_contents($falseCss))->toBe('previous CSS')
+            ->and($results['legacy-null']['time'])->toContain('Error: Compiler legacy-null returned an unsupported result of type null.')
+            ->and($results['legacy-null']['statistics'])->toBeNull()
+            ->and($nullCss)->not->toBeFile()
+            ->and($results['legacy-empty']['time'])->toBeFloat()
+            ->and($results['legacy-empty']['size'])->toBe(0.0)
+            ->and(file_get_contents($emptyCss))->toBe('');
+    });
+
     test('warmup runs through compiler adapter', function () {
         $runner = new BenchmarkRunner();
         $runner->setCode('.test { color: red; }');

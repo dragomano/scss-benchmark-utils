@@ -112,6 +112,27 @@ namespace {
                 ->and($result->sourceMap)->toBeNull();
         });
 
+        test('rejects unsupported results from compileFile', function (mixed $value, string $type) {
+            $compiler = new readonly class ($value) {
+                public function __construct(private mixed $value) {}
+
+                public function compileFile(string $file): mixed
+                {
+                    return $this->value;
+                }
+            };
+
+            $adapter = new LegacyCompilerAdapter($compiler, 'legacy/compiler');
+
+            expect(fn() => $adapter->compile(null, '/tmp/input.scss'))->toThrow(
+                UnexpectedValueException::class,
+                "Compiler legacy/compiler returned an unsupported result of type $type.",
+            );
+        })->with([
+            'array'              => [['unexpected CSS'], 'array'],
+            'object without CSS' => [new stdClass(), 'stdClass'],
+        ]);
+
         test('throws exception for unsupported legacy compiler', function () {
             $adapter = new LegacyCompilerAdapter(new stdClass(), 'legacy/compiler');
 
