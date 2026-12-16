@@ -38,9 +38,11 @@ unrecognized version, `OsDetector` uses the system name and release from
 
 ### ScssGenerator
 
-Generates complex SCSS code for benchmarking compilers:
+Generates complex SCSS code for benchmarking compilers.
 
-The generator targets modern Sass implementations and includes CSS Color 4 syntax such as `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, and `color()` with spaces like `srgb`, `display-p3`, `rec2020`, and `xyz`.
+The generator targets modern Sass implementations and includes
+CSS Color 4 syntax such as `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, and `color()`
+with spaces like `srgb`, `display-p3`, `rec2020`, and `xyz`.
 
 ```php
 <?php
@@ -174,7 +176,8 @@ Markdown report and refreshes the OS and PHP version bullets above it. It preser
 the rest of the document, including later tables and notes.
 
 `BenchmarkRunner` now expects each compiler factory to return a `CompilerAdapterInterface`.
-Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods are still supported through a deprecated compatibility bridge.
+Legacy compilers with vendor-specific `compileString()` / `compileFile()` methods
+are still supported through a deprecated compatibility bridge.
 These methods must return a CSS string, which may be empty, or an object with
 `getCss(): string` and an optional `getSourceMap(): ?string`. The runner reports
 other return values as compiler errors.
@@ -195,6 +198,7 @@ the value. Trimming leaves at least one sample in each completed series.
 Import `Bugo\BenchmarkUtils\BenchmarkMode` to select a mode. Adapters that manage
 resources can implement `CloseableCompilerAdapterInterface` to have the runner
 call `close()` on release, including after a failed warmup or compilation.
+
 These modes control compiler instance reuse. Configure any cache of compiled CSS
 separately when comparing compilation speed.
 
@@ -211,10 +215,11 @@ configured to write its own map during the call, register it with
 `addCompiler($name, $factory, writesSourceMap: true)`. That write is part of the
 measured time, and the compiler is responsible for the map file. When a compiler
 does not produce a map for every timed call, its time is reported as `N/A` in the
-map series. Before saving CSS without a replacement map, the runner removes the
-previous `.css.map` it manages. If removal fails, the runner reports an error and
-leaves the previous CSS in place. Use separate output directories to keep the
-artifacts from both series.
+map series. When saving CSS without a replacement map, the runner discards the
+previous `.css.map` it manages after publishing the CSS. If replacement fails,
+the runner preserves the previous CSS and restores its map. Use separate output
+directories to keep the artifacts from both series. If the map cannot be
+restored, the error includes the path to its preserved copy.
 
 #### Artifact saving and CSS stability
 
@@ -227,7 +232,7 @@ Compiler names must produce distinct output paths when artifact saving is enable
 The runner replaces `/` with `-` in filenames, so `acme/tool` and `acme-tool`
 produce the same path. A collision raises `InvalidArgumentException` with both
 compiler names and the shared path before any compiler is created.
-On Windows, the check treats ASCII letter case in paths as equivalent.
+On Windows, the check compares Unicode paths without regard to letter case.
 
 Enable `setVerifyCssStability(true)` to check that every measured call for each
 compiler returns the same CSS bytes. The SHA-256 comparison runs after stopping the
@@ -313,6 +318,7 @@ The generated SCSS includes:
 - Conditional statements (`@if`, `@else`)
 - Loops (`@for`, `@while`)
 - Color manipulation functions (`lighten()`, `darken()`, `saturate()`, `desaturate()`, `mix()`)
-- Modern CSS Color 4 spaces (`rgb`, `hsl`, `hwb`, `lab`, `lch`, `oklab`, `oklch`, `color(srgb ...)`, `color(display-p3 ...)`, `color(rec2020 ...)`, `color(xyz ...)`)
+- Modern CSS Color 4 spaces (`rgb`, `hsl`, `hwb`, `lab`, `lch`, `oklab`, `oklch`,
+  `color(srgb ...)`, `color(display-p3 ...)`, `color(rec2020 ...)`, `color(xyz ...)`)
 - CSS comparison functions (`min()`, `max()`, `clamp()`)
 - Nested selectors with `&` parent selector

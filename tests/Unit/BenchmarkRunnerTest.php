@@ -7,7 +7,10 @@ use Bugo\BenchmarkUtils\BenchmarkMode;
 use Bugo\BenchmarkUtils\CloseableCompilerAdapterInterface;
 use Bugo\BenchmarkUtils\CompilationResult;
 use Bugo\BenchmarkUtils\CompilerAdapterInterface;
+use Bugo\BenchmarkUtils\FileFailures;
 use Bugo\BenchmarkUtils\ReportGenerator;
+
+require_once __DIR__ . '/../FileFailures.php';
 
 beforeEach(function () {
     $this->tempDir = sys_get_temp_dir() . '/benchmark_test_' . uniqid();
@@ -384,14 +387,17 @@ describe('run()', function () {
             ->and(file_get_contents($mapFile))->toBe('previous map');
     })->with(['run', 'runDetailed', 'runReport']);
 
-    test('rejects artifact paths differing only in case on Windows', function () {
+    test('rejects artifact paths differing only in case on Windows', function (string $first, string $second) {
         $runner = (new BenchmarkRunner())
             ->setOutputDir($this->tempDir)
-            ->addCompiler('acme-tool', fn() => $this->mockAdapter)
-            ->addCompiler('Acme-Tool', fn() => $this->mockAdapter);
+            ->addCompiler($first, fn() => $this->mockAdapter)
+            ->addCompiler($second, fn() => $this->mockAdapter);
 
-        expect(fn() => $runner->run())->toThrow(InvalidArgumentException::class, 'Compilers "acme-tool" and "Acme-Tool"');
-    })->skip(PHP_OS_FAMILY !== 'Windows');
+        expect(fn() => $runner->run())->toThrow(InvalidArgumentException::class, "Compilers \"$first\" and \"$second\"");
+    })->with([
+        'ASCII'   => ['acme-tool', 'Acme-Tool'],
+        'Unicode' => ['acme-Ä', 'acme-ä'],
+    ])->onlyOnWindows();
 
     test('handles compiler exception gracefully', function () {
         $runner = new BenchmarkRunner();
@@ -1157,6 +1163,78 @@ describe('run()', function () {
             ->and(file_get_contents($cssFile))->toBe('previous CSS')
             ->and(is_dir($mapFile))->toBeTrue();
     });
+
+    test('preserves the previous CSS and map when replacing CSS fails', function (string $failure) {
+        $cssFile  = $this->tempDir . DIRECTORY_SEPARATOR . 'result-protected.css';
+        $mapFile  = $cssFile . '.map';
+        $fallback = $this->tempDir . '/fallback';
+
+        file_put_contents($cssFile, 'previous CSS');
+        file_put_contents($mapFile, 'previous map');
+
+        mkdir($fallback);
+
+        $runner = (new BenchmarkRunner())
+            ->setRuns(1)
+            ->setWarmupRuns(0)
+            ->setOutputDir($this->tempDir)
+            ->addCompiler('protected', fn() => $this->mockAdapter);
+
+        match ($failure) {
+            'temporary creation', 'temporary fallback' => FileFailures::$temporaryDirectory = realpath($this->tempDir),
+            'temporary write' => FileFailures::$failWrite = true,
+            'map move'        => FileFailures::$movePath = $mapFile,
+            'CSS replacement' => FileFailures::$replacePath = realpath($cssFile),
+        };
+
+        FileFailures::$fallbackDirectory = $failure === 'temporary fallback' ? realpath($fallback) : null;
+
+        try {
+            $result = $runner->runDetailed()['protected'];
+        } finally {
+            FileFailures::$temporaryDirectory = null;
+            FileFailures::$fallbackDirectory  = null;
+            FileFailures::$failWrite          = false;
+            FileFailures::$movePath           = null;
+            FileFailures::$replacePath        = null;
+        }
+
+        $message = $failure === 'map move'
+            ? "Error: Unable to remove stale source map: $mapFile"
+            : "Error: Unable to write CSS: $cssFile";
+
+        expect($result['time'])->toBe($message)
+            ->and($result['statistics'])->toBeNull()
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(file_get_contents($mapFile))->toBe('previous map')
+            ->and(scandir($this->tempDir))->toBe(['.', '..', 'fallback', 'result-protected.css', 'result-protected.css.map'])
+            ->and(scandir($fallback))->toBe(['.', '..']);
+    })->with(['temporary creation', 'temporary fallback', 'temporary write', 'map move', 'CSS replacement']);
+
+    test('does not discard the map when the previous CSS is read-only', function () {
+        $cssFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-read-only.css';
+        $mapFile = $cssFile . '.map';
+
+        file_put_contents($cssFile, 'previous CSS');
+        file_put_contents($mapFile, 'previous map');
+
+        chmod($cssFile, 0444);
+
+        try {
+            $result = (new BenchmarkRunner())
+                ->setRuns(1)
+                ->setWarmupRuns(0)
+                ->setOutputDir($this->tempDir)
+                ->addCompiler('read-only', fn() => $this->mockAdapter)
+                ->run()['read-only'];
+        } finally {
+            chmod($cssFile, 0666);
+        }
+
+        expect($result['time'])->toBe("Error: Unable to write CSS: $cssFile")
+            ->and(file_get_contents($cssFile))->toBe('previous CSS')
+            ->and(file_get_contents($mapFile))->toBe('previous map');
+    })->onlyOnWindows();
 
     test('reports a failed sourcemap write in map mode', function () {
         $mapFile = $this->tempDir . DIRECTORY_SEPARATOR . 'result-object-compiler.css.map';

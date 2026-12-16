@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\ReportGenerator;
 use Bugo\BenchmarkUtils\BenchmarkRunner;
-use Bugo\BenchmarkUtils\MarkdownFileFailures;
+use Bugo\BenchmarkUtils\FileFailures;
 use Bugo\BenchmarkUtils\OsDetector;
 
-require_once __DIR__ . '/../MarkdownFileFailures.php';
+require_once __DIR__ . '/../FileFailures.php';
 
 beforeEach(function () {
     $this->tempDir = sys_get_temp_dir() . '/benchmark_report_test_' . uniqid();
@@ -314,11 +314,11 @@ MARKDOWN;
 
             file_put_contents($file, $original);
 
-            MarkdownFileFailures::${$failure} = realpath($file);
+            FileFailures::${$failure} = realpath($file);
             try {
                 expect(fn() => ReportGenerator::updateMarkdownFile($file, []))->toThrow(RuntimeException::class);
             } finally {
-                MarkdownFileFailures::${$failure} = null;
+                FileFailures::${$failure} = null;
             }
 
             expect(file_get_contents($file))->toBe($original)

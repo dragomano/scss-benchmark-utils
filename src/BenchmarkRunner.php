@@ -213,13 +213,26 @@ class BenchmarkRunner
         $namesByPath = [];
 
         foreach (array_keys($this->compilers) as $name) {
-            $path = $this->getCssFile((string) $name);
-            $key  = PHP_OS_FAMILY === 'Windows' ? strtolower($path) : $path;
+            $path         = $this->getCssFile((string) $name);
+            $key          = PHP_OS_FAMILY === 'Windows' ? strtolower($path) : $path;
+            $previousName = $namesByPath[$key] ?? null;
 
-            if (isset($namesByPath[$key])) {
+            if ($previousName === null && PHP_OS_FAMILY === 'Windows') {
+                $pattern = '~\A' . preg_quote($key, '~') . '\z~iu';
+
+                foreach ($namesByPath as $registeredPath => $registeredName) {
+                    if (preg_match($pattern, $registeredPath) === 1) {
+                        $previousName = $registeredName;
+
+                        break;
+                    }
+                }
+            }
+
+            if ($previousName !== null) {
                 throw new InvalidArgumentException(sprintf(
                     'Compilers "%s" and "%s" share the artifact path "%s".',
-                    $namesByPath[$key],
+                    $previousName,
                     $name,
                     $path,
                 ));
@@ -438,9 +451,10 @@ class BenchmarkRunner
             ! $writesSourceMap
             && $sourceMap === null
             && (file_exists($mapFile) || is_link($mapFile))
-            && ! @unlink($mapFile)
         ) {
-            throw new RuntimeException("Unable to remove stale source map: $mapFile");
+            $this->replaceCssWithoutMap($cssFile, $css, $mapFile);
+
+            return;
         }
 
         $this->writeArtifact($cssFile, $css, 'CSS');
@@ -448,6 +462,69 @@ class BenchmarkRunner
         if ($sourceMap !== null) {
             $this->writeArtifact($mapFile, $sourceMap, 'source map');
         }
+    }
+
+    private function replaceCssWithoutMap(string $cssFile, string $css, string $mapFile): void
+    {
+        $cssError = "Unable to write CSS: $cssFile";
+        $mapError = "Unable to remove stale source map: $mapFile";
+        $target   = realpath($cssFile) ?: $cssFile;
+
+        if (file_exists($target) && (! is_file($target) || ! is_writable($target))) {
+            throw new RuntimeException($cssError);
+        }
+
+        if (is_dir($mapFile) || (PHP_OS_FAMILY === 'Windows' && is_file($mapFile) && ! is_writable($mapFile))) {
+            throw new RuntimeException($mapError);
+        }
+
+        $temporaryCss = $this->createArtifactTempFile($target, $cssError);
+
+        try {
+            $permissions = file_exists($target) ? @fileperms($target) : 0666 & ~umask();
+
+            if ($permissions === false
+                || @file_put_contents($temporaryCss, $css, LOCK_EX) !== strlen($css)
+                || ! @chmod($temporaryCss, $permissions & 0777)) {
+                throw new RuntimeException($cssError);
+            }
+
+            $mapBackup = $this->createArtifactTempFile($mapFile, $mapError);
+
+            if (! @rename($mapFile, $mapBackup)) {
+                @unlink($mapBackup);
+
+                throw new RuntimeException($mapError);
+            }
+
+            if (! @rename($temporaryCss, $target)) {
+                $recovery = @rename($mapBackup, $mapFile) ? '' : " Previous source map is at $mapBackup.";
+
+                throw new RuntimeException($cssError . $recovery);
+            }
+
+            @unlink($mapBackup);
+        } finally {
+            if (is_file($temporaryCss)) {
+                @unlink($temporaryCss);
+            }
+        }
+    }
+
+    private function createArtifactTempFile(string $path, string $error): string
+    {
+        $directory = realpath(dirname($path));
+        $temporary = $directory === false ? false : @tempnam($directory, '.benchmark-');
+
+        if ($temporary === false || dirname($temporary) !== $directory) {
+            if ($temporary !== false) {
+                @unlink($temporary);
+            }
+
+            throw new RuntimeException($error);
+        }
+
+        return $temporary;
     }
 
     private function writeArtifact(string $path, string $contents, string $type): void
