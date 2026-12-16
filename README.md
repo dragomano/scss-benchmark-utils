@@ -60,10 +60,19 @@ file_put_contents('benchmark.scss', $scss);
 
 ### BenchmarkRunner
 
-Run benchmarks for multiple SCSS compilers:
+Install the benchmark package and scssphp 2.1 in your project directory.
+scssphp requires PHP's `ctype` and `mbstring` extensions.
+
+```bash
+composer require bugo/scss-benchmark-utils "scssphp/scssphp:2.1.*"
+```
+
+Save this example as `benchmark.php` next to `composer.json`.
 
 ```php
 <?php
+
+declare(strict_types=1);
 
 use Bugo\BenchmarkUtils\BenchmarkRunner;
 use Bugo\BenchmarkUtils\CompilationResult;
@@ -73,12 +82,36 @@ use Bugo\BenchmarkUtils\ScssGenerator;
 use ScssPhp\ScssPhp\Compiler as ScssCompiler;
 use ScssPhp\ScssPhp\OutputStyle;
 
-$scss = ScssGenerator::generate(200, 4);
-file_put_contents('generated.scss', $scss, LOCK_EX);
+require __DIR__ . '/vendor/autoload.php';
 
-$results = (new BenchmarkRunner())
-    ->setCode($scss)
-    ->setSourceFile(__DIR__ . '/generated.scss')
+$sourceFile = __DIR__ . '/generated.scss';
+$reportFile = __DIR__ . '/benchmark.md';
+
+if (! is_file($sourceFile)) {
+    $scss = ScssGenerator::generate(numClasses: 25, nestedLevels: 2);
+
+    if (file_put_contents($sourceFile, $scss, LOCK_EX) !== strlen($scss)) {
+        throw new RuntimeException("Could not write $sourceFile");
+    }
+}
+
+if (! is_file($reportFile)) {
+    $template = implode(PHP_EOL, [
+        '# SCSS benchmark',
+        '',
+        '- **OS**: N/A',
+        '- **PHP version**: N/A',
+        '',
+        ReportGenerator::formatTable([]),
+    ]);
+
+    if (file_put_contents($reportFile, $template, LOCK_EX) !== strlen($template)) {
+        throw new RuntimeException("Could not write $reportFile");
+    }
+}
+
+$runner = (new BenchmarkRunner())
+    ->setSourceFile($sourceFile)
     ->setRuns(10)
     ->setWarmupRuns(2)
     ->setOutputDir(__DIR__)
@@ -91,13 +124,7 @@ $results = (new BenchmarkRunner())
 
             public function warmup(?string $code, ?string $sourceFile): void
             {
-                if ($sourceFile !== null) {
-                    $this->compiler->compileFile($sourceFile);
-
-                    return;
-                }
-
-                $this->compiler->compileString($code ?? '');
+                $this->compile($code, $sourceFile, includeSourceMap: false);
             }
 
             public function compile(?string $code, ?string $sourceFile, bool $includeSourceMap = true): CompilationResult
@@ -112,16 +139,24 @@ $results = (new BenchmarkRunner())
                 );
             }
         };
-    })
-    ->addCompiler('another/compiler', function (): CompilerAdapterInterface {
-        return new AnotherCompilerAdapter();
-    })
-    ->run();
+    });
+
+$results = $runner->run();
 
 echo ReportGenerator::formatTable($results);
 
-ReportGenerator::updateMarkdownFile('benchmark.md', $results);
+ReportGenerator::updateMarkdownFile($reportFile, $results);
 ```
+
+Run the script from the project directory.
+
+```bash
+php benchmark.php
+```
+
+The script writes `result-scssphp-scssphp.css` next to `benchmark.php`. On the
+first run it also creates `generated.scss` and `benchmark.md`. Later runs reuse
+the SCSS file and update the report.
 
 `updateMarkdownFile()` replaces the first compiler timing table in an existing
 Markdown report and refreshes the OS and PHP version bullets above it. It preserves
